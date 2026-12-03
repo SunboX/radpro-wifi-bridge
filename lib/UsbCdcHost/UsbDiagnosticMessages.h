@@ -140,4 +140,26 @@ inline String formatOpenSuccess(const char *transport, uint8_t interfaceIndex, u
                   static_cast<unsigned>(pid));
     return String(buffer);
 }
+/**
+ * Formats the diagnostic line for a failed vendor driver open. Called from the
+ * CDC task once per observed device and error, not on every retry pass.
+ *
+ * @param vid Vendor ID of the device the vendor driver claims.
+ * @param pid Product ID of the device the vendor driver claims.
+ * @param error Name of the esp_err_t the driver returned, for example from
+ *        esp_err_to_name(). Null prints "unknown". Not retained.
+ * @return Line of at most 127 characters (128-byte stack buffer); a longer
+ *         error name is truncated by snprintf.
+ */
+inline String formatVendorOpenFailure(uint16_t vid, uint16_t pid, const char *error)
+{
+    char buffer[128];
+    std::snprintf(buffer,
+                  sizeof(buffer),
+                  "USB diag: vendor VCP open failed for VID=0x%04X PID=0x%04X (%s); retrying without CDC fallback",
+                  static_cast<unsigned>(vid),
+                  static_cast<unsigned>(pid),
+                  error ? error : "unknown");
+    return String(buffer);
+}
 } // namespace UsbDiagnosticMessages

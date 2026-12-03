@@ -55,15 +55,15 @@ public:
     using RawCb = void (*)(const uint8_t *data, size_t len);
 
     /**
-     * Creates the TX mutex. Installs nothing; call begin() to start USB.
-     * A failed mutex allocation is retried in begin().
+     * Creates the TX and descriptor mutexes. Installs nothing; call begin()
+     * to start USB. A failed mutex allocation is retried in begin().
      */
     UsbCdcHost();
 
     /**
-     * Stops the host through stop() and deletes the TX mutex. Keeps the mutex
-     * when teardown failed and the host is still installed, because worker
-     * tasks may still use it. May block like stop().
+     * Stops the host through stop() and deletes the TX and descriptor
+     * mutexes. Keeps them when teardown failed and the host is still
+     * installed, because worker tasks may still use them. May block like stop().
      */
     ~UsbCdcHost();
 
@@ -593,31 +593,24 @@ private:
      */
     bool matchesAllowlist(uint16_t vid, uint16_t pid) const;
     /**
-     * Asks the USB host library whether a device is attached and enumerated.
-     * Does not block. Called from the CDC task before each open pass.
+     * Asks the USB host library whether a device is attached and enumerated
+     * and reads the VID/PID from its device descriptor. Called from the CDC
+     * task before each open pass.
      *
+     * The descriptor is read through the descriptor client, which may open a
+     * device only once at a time. descriptor_mutex_ serializes this read with
+     * the client's NEW_DEV callback on the "usb_dbg" task.
+     *
+     * Blocking: waits up to kDescriptorLockTimeoutMs (100 ms) for
+     * descriptor_mutex_, then makes three non-blocking USB host library calls.
+     *
+     * @param vid Receives the enumerated device's vendor ID, or 0 when no
+     *        device is listed or its descriptor could not be read.
+     * @param pid Receives the product ID, or 0 under the same conditions.
      * @return true when the host lists at least one device, and when the
      *         query itself fails so the open attempt reports the absence.
      */
-    bool hostHasDevice() const;
-
-    /**
-     * Resolves the VID recorded for a device opened with `requestedVid`.
-     *
-     * @param requestedVid VID used for the open call, 0 for any.
-     * @return requestedVid when non-zero, else the last observed VID, else
-     *         the VID of the current connection (0 when none).
-     */
-    uint16_t resolvedVid(uint16_t requestedVid) const;
-
-    /**
-     * Resolves the PID recorded for a device opened with `requestedPid`.
-     *
-     * @param requestedPid PID used for the open call, 0 for any.
-     * @return requestedPid when non-zero, else the last observed PID, else
-     *         the PID of the current connection (0 when none).
-     */
-    uint16_t resolvedPid(uint16_t requestedPid) const;
+    bool enumeratedDevice(uint16_t &vid, uint16_t &pid) const;
 
     static constexpr const char *TAG = "UsbCdcHost";
 
@@ -697,6 +690,15 @@ private:
     std::atomic<unsigned long> observed_device_ready_ms_{0};
     volatile uint32_t observed_device_seq_ = 0;
     volatile uint32_t reported_open_failure_seq_ = 0;
+    // Serializes device open/close on dbg_client_ between the NEW_DEV callback
+    // ("usb_dbg" task) and enumeratedDevice() (CDC task). The USB host library
+    // rejects a second open of the same device by the same client with
+    // ESP_ERR_INVALID_STATE. Created in the constructor, retried in begin().
+    SemaphoreHandle_t descriptor_mutex_ = nullptr;
+    // Observed device sequence and error of the last vendor open failure that
+    // was logged. CDC task only.
+    uint32_t vendor_failure_logged_seq_ = 0;
+    esp_err_t vendor_failure_logged_err_ = ESP_OK;
 
     /**
      * FreeRTOS entry for the "usb_dbg" task.
@@ -710,7 +712,9 @@ private:
      * task inside usb_host_client_handle_events(). On NEW_DEV it opens the
      * device briefly, records VID/PID/class and the settle deadline, bumps
      * observed_device_seq_, and logs the interface and endpoint descriptors.
-     * On DEV_GONE it clears the settle deadline.
+     * Holds descriptor_mutex_ while the device is open; the CDC task holds it
+     * for at most three non-blocking library calls. On DEV_GONE it clears the
+     * settle deadline.
      *
      * @param evt Client event, valid only during the call. Null is ignored.
      * @param arg The UsbCdcHost instance. Null is ignored.

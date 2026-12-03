@@ -7,6 +7,7 @@
 // descriptor logging client that records newly enumerated devices.
 
 #include "UsbCdcHostInternal.h"
+#include <new>
 
 using namespace esp_usb; // so VCP and CH34x are found
 using UsbCdcHostDetail::kTxSettleTicks;
@@ -16,29 +17,123 @@ using UsbCdcHostDetail::Ch34xVcpDriver;
 
 namespace
 {
+#if __has_include("usb/vcp_ch34x.hpp")
 /**
- * Tells whether a vendor driver registered in begin() claims a device.
+ * Constructs one vendor driver, as VCP::register_driver<T>() does, but lets
+ * its error through instead of turning it into nullptr.
+ *
+ * @tparam T Vendor driver type registered with the VCP service.
+ * @param pid Product ID from the driver's `pids`.
+ * @param cfg Device configuration. Must not be null; read during the call.
+ * @param interfaceIdx USB interface number to claim.
+ * @return The opened device, owned by the caller. Never null.
+ * @throws esp_err_t The driver's open error, for example ESP_ERR_NOT_FOUND.
+ * @throws std::bad_alloc When the device object cannot be allocated.
+ */
+template <class T>
+CdcAcmDevice *constructVendorDriver(uint16_t pid, const cdc_acm_host_device_config_t *cfg, uint8_t interfaceIdx)
+{
+    return new T(pid, cfg, interfaceIdx);
+}
+
+// Vendor drivers registered in begin(). Keep both tables in step with the
+// VCP::register_driver calls there; entry i of one belongs to entry i of the other.
+using VendorOpenFn = CdcAcmDevice *(*)(uint16_t pid, const cdc_acm_host_device_config_t *cfg, uint8_t interfaceIdx);
+const UsbVendorDriverPolicy::DriverIds kVendorDriverIds[] = {
+    {Ch34xVcpDriver::vid, Ch34xVcpDriver::pids.values,
+     sizeof(Ch34xVcpDriver::pids.values) / sizeof(Ch34xVcpDriver::pids.values[0])}};
+const VendorOpenFn kVendorDriverOpen[] = {&constructVendorDriver<Ch34xVcpDriver>};
+static_assert(sizeof(kVendorDriverIds) / sizeof(kVendorDriverIds[0]) ==
+                  sizeof(kVendorDriverOpen) / sizeof(kVendorDriverOpen[0]),
+              "Every vendor driver needs its ID table and its open function");
+constexpr size_t kVendorDriverCount = sizeof(kVendorDriverIds) / sizeof(kVendorDriverIds[0]);
+#else
+constexpr size_t kVendorDriverCount = 0;
+#endif
+
+/**
+ * Finds the vendor driver registered in begin() that claims a device.
  * Pure table lookup; safe from any task. Called from the CDC task.
  *
  * @param vid Vendor ID of the device, 0 when unknown.
  * @param pid Product ID of the device, 0 when unknown.
- * @return true when the device must be opened through its vendor driver.
+ * @return Index into the vendor driver tables, or kVendorDriverCount when no
+ *         driver claims the device and it may use the generic CDC-ACM path.
  */
-bool vendorDriverClaims(uint16_t vid, uint16_t pid)
+size_t claimingVendorDriver(uint16_t vid, uint16_t pid)
 {
 #if __has_include("usb/vcp_ch34x.hpp")
-    // Keep in step with the VCP::register_driver calls in begin().
-    static const UsbVendorDriverPolicy::DriverIds drivers[] = {
-        {Ch34xVcpDriver::vid, Ch34xVcpDriver::pids.values,
-         sizeof(Ch34xVcpDriver::pids.values) / sizeof(Ch34xVcpDriver::pids.values[0])}};
-    return UsbVendorDriverPolicy::claimedByVendorDriver(vid, pid, drivers, sizeof(drivers) / sizeof(drivers[0]));
+    return UsbVendorDriverPolicy::findClaimingDriver(vid, pid, kVendorDriverIds, kVendorDriverCount);
 #else
     (void)vid;
     (void)pid;
-    return false;
+    return kVendorDriverCount;
 #endif
 }
 
+/**
+ * Opens a device through the vendor driver that claims it. Unlike VCP::open()
+ * it reports the driver's error, which the open failure diagnostic shows.
+ * Called from the CDC task. Blocks for up to cfg->connection_timeout_ms while
+ * the CDC-ACM driver looks for the device.
+ *
+ * @param driver Index from claimingVendorDriver(), below kVendorDriverCount.
+ * @param pid Product ID of the device.
+ * @param cfg Device configuration. Must not be null; read during the call.
+ * @param interfaceIdx USB interface number to claim.
+ * @param error Receives ESP_OK on success, otherwise the install or open
+ *        error, ESP_ERR_NO_MEM on allocation failure, or ESP_ERR_INVALID_ARG
+ *        for an index out of range.
+ * @return The opened device, owned by the caller, or nullptr on failure.
+ */
+CdcAcmDevice *openVendorDriver(size_t driver,
+                               uint16_t pid,
+                               const cdc_acm_host_device_config_t *cfg,
+                               uint8_t interfaceIdx,
+                               esp_err_t &error)
+{
+#if __has_include("usb/vcp_ch34x.hpp")
+    if (driver >= kVendorDriverCount)
+    {
+        error = ESP_ERR_INVALID_ARG;
+        return nullptr;
+    }
+    // VCP::open() installs the CDC-ACM driver on first use. This path skips
+    // VCP::open(), so it does the same. ESP_ERR_INVALID_STATE means installed.
+    const esp_err_t installError = cdc_acm_host_install(nullptr);
+    if (installError != ESP_OK && installError != ESP_ERR_INVALID_STATE)
+    {
+        error = installError;
+        return nullptr;
+    }
+    try
+    {
+        CdcAcmDevice *device = kVendorDriverOpen[driver](pid, cfg, interfaceIdx);
+        error = ESP_OK;
+        return device;
+    }
+    catch (esp_err_t thrown)
+    {
+        error = thrown;
+    }
+    catch (const std::bad_alloc &)
+    {
+        error = ESP_ERR_NO_MEM;
+    }
+    return nullptr;
+#else
+    (void)driver;
+    (void)pid;
+    (void)cfg;
+    (void)interfaceIdx;
+    error = ESP_ERR_NOT_SUPPORTED;
+    return nullptr;
+#endif
+}
+
+// How long enumeratedDevice() waits for the descriptor client's NEW_DEV
+// callback to release the device. The callback logs a few descriptor lines.
+constexpr uint32_t kDescriptorLockTimeoutMs = 100;
 // How long one open attempt waits for a matching device. cdc_acm_host_open()
 // and ch34x_vcp_open() apply it per call; VCP::open() without VID/PID applies
 // it to the whole call.
@@ -101,7 +196,9 @@ void UsbCdcHost::cdcTask()
             // CH340 on cold boot). ESP-IDF 4.4.7 adds a device to the host's address
             // list only in usbh_hub_enum_done(), so a listed device is fully enumerated
             // and the vendor driver's open finds it on the first try.
-            if (!hostHasDevice())
+            uint16_t enumeratedVid = 0;
+            uint16_t enumeratedPid = 0;
+            if (!enumeratedDevice(enumeratedVid, enumeratedPid))
             {
                 vTaskDelay(pdMS_TO_TICKS(UsbVendorDriverPolicy::kAttachPollIntervalMs));
                 continue;
@@ -119,31 +216,118 @@ void UsbCdcHost::cdcTask()
             static const uint8_t kIfaceCandidates[] = {kFirstInterfaceCandidate, 1, kLastInterfaceCandidate};
 
             /**
-             * Tries to open one VID/PID pair, first through the registered VCP
-             * drivers and then through the generic CDC-ACM driver, over every
-             * interface candidate. On success it configures DTR/RTS and 8N1 at
-             * target_baud_, arms the TX settle delay, bumps the connection
-             * generation, and calls on_connected_ on this CDC task.
+             * Finishes a successful vendor (VCP) open: records the device,
+             * configures DTR/RTS and 8N1 at target_baud_, arms the TX settle
+             * delay, bumps the connection generation, and calls on_connected_
+             * on this CDC task.
              *
-             * Blocking: each of up to six open calls (VCP and generic, three
-             * interfaces each) polls for about kConnectionTimeoutMs (150 ms,
-             * in 50 ms steps) when no matching device answers. VCP::open()
-             * with a VID/PID that no registered driver lists returns at once.
-             * VCP::open() rethrows ESP_ERR_NO_MEM as std::bad_alloc, which
-             * nothing here catches.
+             * @param device Opened device. Must not be null; this host takes
+             *        ownership and stores it in vcp_dev_.
+             * @param vid Vendor ID recorded for the connection.
+             * @param pid Product ID recorded for the connection.
+             * @return Always true, so callers can return its result.
+             */
+            auto attach_vcp = [&](CdcAcmDevice *device, uint16_t vid, uint16_t pid) -> bool {
+                vcp_dev_ = device;
+                use_vcp_ = true;
+                connected_vid_ = vid;
+                connected_pid_ = pid;
+                ESP_LOGI(TAG, "CDC/VCP device opened (iface=%u, VID=0x%04X PID=0x%04X)", opened_intf_idx_, vid, pid);
+                emitDebugLine(UsbDiagnosticMessages::formatOpenSuccess("VCP", opened_intf_idx_, connected_vid_, connected_pid_));
+                (void)vcp_dev_->set_control_line_state(true, true);
+                cdc_acm_line_coding_t lc{};
+                lc.dwDTERate = target_baud_;
+                lc.bCharFormat = 0;
+                lc.bParityType = 0;
+                lc.bDataBits = 8;
+                (void)vcp_dev_->line_coding_set(&lc);
+                ready_after_tick_ = xTaskGetTickCount() + kTxSettleTicks;
+                ++connection_generation_;
+                connected_ = true;
+                if (on_connected_)
+                {
+                    on_connected_();
+                }
+                return true;
+            };
+
+            /**
+             * Tries to open one VID/PID pair over every interface candidate.
+             * A device that a vendor driver claims is opened only through
+             * that driver. Any other device goes through the registered VCP
+             * drivers and then the generic CDC-ACM driver. On success the
+             * device is configured and on_connected_ runs on this CDC task.
+             *
+             * The device is identified by the requested pair, else by the
+             * VID/PID read from the enumerated device, else by the ID the
+             * descriptor client recorded (UsbVendorDriverPolicy::resolveDeviceId).
+             * An "any device" pass therefore knows a claimed device before it
+             * opens anything and cannot hand it to the generic driver.
+             *
+             * Blocking: each of up to six open calls (vendor or VCP, and
+             * generic, three interfaces each) polls for about
+             * kConnectionTimeoutMs (150 ms, in 50 ms steps) when no matching
+             * device answers. VCP::open() with a VID/PID that no registered
+             * driver lists returns at once. VCP::open() rethrows ESP_ERR_NO_MEM
+             * as std::bad_alloc, which nothing here catches.
+             *
+             * A requested pair that differs from the enumerated device is
+             * skipped without an open call (UsbVendorDriverPolicy::attemptMatchesDevice).
              *
              * @param vid Vendor ID to open, 0 for any device.
              * @param pid Product ID to open, 0 for any device.
              * @return true when a device was opened and dev_ or vcp_dev_ is set.
              */
             auto try_open = [&](uint16_t vid, uint16_t pid) -> bool {
+                if (!UsbVendorDriverPolicy::attemptMatchesDevice(vid, pid, enumeratedVid, enumeratedPid))
+                {
+                    return false;
+                }
                 const uint16_t open_vid = vid ? vid : CDC_HOST_ANY_VID;
                 const uint16_t open_pid = pid ? pid : CDC_HOST_ANY_PID;
-                const uint16_t actual_vid = resolvedVid(vid);
-                const uint16_t actual_pid = resolvedPid(pid);
+                const uint16_t actual_vid =
+                    UsbVendorDriverPolicy::resolveDeviceId(vid, enumeratedVid, last_observed_vid_, connected_vid_);
+                const uint16_t actual_pid =
+                    UsbVendorDriverPolicy::resolveDeviceId(pid, enumeratedPid, last_observed_pid_, connected_pid_);
+
+                // The generic path repeats the vendor driver's open call without its
+                // vendor requests, so a UART bridge would open with no baud rate set.
+                // A claimed device stays closed until its vendor driver opens it.
+                const size_t vendorDriver = claimingVendorDriver(actual_vid, actual_pid);
+                if (vendorDriver < kVendorDriverCount)
+                {
+                    esp_err_t vendorError = ESP_OK;
+                    for (uint8_t iface : kIfaceCandidates)
+                    {
+                        opened_intf_idx_ = iface;
+                        esp_err_t error = ESP_OK;
+                        CdcAcmDevice *v = openVendorDriver(vendorDriver, actual_pid, &dev_cfg, iface, error);
+                        if (v)
+                        {
+                            return attach_vcp(v, actual_vid, actual_pid);
+                        }
+                        // The data interface is the first candidate; later ones
+                        // only add ESP_ERR_NOT_FOUND for interfaces that do not exist.
+                        if (iface == kFirstInterfaceCandidate)
+                        {
+                            vendorError = error;
+                        }
+                    }
+                    // Report each observed device and error once, not on every pass.
+                    const uint32_t observedSeq = observed_device_seq_;
+                    if (observedSeq != vendor_failure_logged_seq_ || vendorError != vendor_failure_logged_err_)
+                    {
+                        vendor_failure_logged_seq_ = observedSeq;
+                        vendor_failure_logged_err_ = vendorError;
+                        emitDebugLine(UsbDiagnosticMessages::formatVendorOpenFailure(actual_vid,
+                                                                                     actual_pid,
+                                                                                     esp_err_to_name(vendorError)));
+                    }
+                    return false;
+                }
 
 #if __has_include("usb/vcp.hpp")
-                // Prefer vendor-specific VCP drivers first
+                // Unknown devices: the VCP service tries every registered driver.
                 if (!vcp_dev_)
                 {
                     for (uint8_t iface : kIfaceCandidates)
@@ -162,43 +346,11 @@ void UsbCdcHost::cdcTask()
 
                         if (v)
                         {
-                            vcp_dev_ = v;
-                            use_vcp_ = true;
-                            connected_vid_ = actual_vid;
-                            connected_pid_ = actual_pid;
-                            ESP_LOGI(TAG, "CDC/VCP device opened (iface=%u, VID=0x%04X PID=0x%04X)",
-                                     opened_intf_idx_, open_vid, open_pid);
-                            emitDebugLine(UsbDiagnosticMessages::formatOpenSuccess("VCP",
-                                                                                   opened_intf_idx_,
-                                                                                   connected_vid_,
-                                                                                   connected_pid_));
-                            (void)vcp_dev_->set_control_line_state(true, true);
-                            cdc_acm_line_coding_t lc{};
-                            lc.dwDTERate = target_baud_;
-                            lc.bCharFormat = 0;
-                            lc.bParityType = 0;
-                            lc.bDataBits = 8;
-                            (void)vcp_dev_->line_coding_set(&lc);
-                            ready_after_tick_ = xTaskGetTickCount() + kTxSettleTicks;
-                            ++connection_generation_;
-                            connected_ = true;
-                            if (on_connected_)
-                            {
-                                on_connected_();
-                            }
-                            return true;
+                            return attach_vcp(v, actual_vid, actual_pid);
                         }
                     }
                 }
 #endif
-
-                // The generic path repeats the vendor driver's open call without its
-                // vendor requests, so a UART bridge would open with no baud rate set.
-                // Leave the device closed and let the next pass retry the vendor driver.
-                if (vendorDriverClaims(actual_vid, actual_pid))
-                {
-                    return false;
-                }
 
                 for (uint8_t iface : kIfaceCandidates)
                 {
@@ -315,40 +467,43 @@ bool UsbCdcHost::matchesAllowlist(uint16_t vid, uint16_t pid) const
     return false;
 }
 
-bool UsbCdcHost::hostHasDevice() const
+bool UsbCdcHost::enumeratedDevice(uint16_t &vid, uint16_t &pid) const
 {
+    vid = 0;
+    pid = 0;
     uint8_t address = 0;
     int count = 0;
-    // Only presence matters: usb_host_device_addr_list_fill() (ESP-IDF 4.4) fills
-    // at most list_len addresses and returns that count, so count is 0 or 1.
+    // usb_host_device_addr_list_fill() (ESP-IDF 4.4) fills at most list_len
+    // addresses and returns that count, so count is 0 or 1 and `address` is
+    // the device to identify.
     const bool ok = usb_host_device_addr_list_fill(sizeof(address), &address, &count) == ESP_OK;
-    return UsbVendorDriverPolicy::shouldStartOpenPass(ok, count);
-}
-
-uint16_t UsbCdcHost::resolvedVid(uint16_t requestedVid) const
-{
-    if (requestedVid)
+    if (!UsbVendorDriverPolicy::shouldStartOpenPass(ok, count))
     {
-        return requestedVid;
+        return false;
     }
-    if (last_observed_vid_)
+    if (!ok || count <= 0 || !dbg_client_ || !descriptor_mutex_)
     {
-        return last_observed_vid_;
+        return true;
     }
-    return connected_vid_;
-}
-
-uint16_t UsbCdcHost::resolvedPid(uint16_t requestedPid) const
-{
-    if (requestedPid)
+    // Lock timeout: the open pass then identifies the device by the ID the
+    // NEW_DEV callback records, which it does before logging descriptors.
+    if (xSemaphoreTake(descriptor_mutex_, pdMS_TO_TICKS(kDescriptorLockTimeoutMs)) != pdTRUE)
     {
-        return requestedPid;
+        return true;
     }
-    if (last_observed_pid_)
+    usb_device_handle_t handle = nullptr;
+    if (usb_host_device_open(dbg_client_, address, &handle) == ESP_OK)
     {
-        return last_observed_pid_;
+        const usb_device_desc_t *descriptor = nullptr;
+        if (usb_host_get_device_descriptor(handle, &descriptor) == ESP_OK && descriptor)
+        {
+            vid = descriptor->idVendor;
+            pid = descriptor->idProduct;
+        }
+        (void)usb_host_device_close(dbg_client_, handle);
     }
-    return connected_pid_;
+    xSemaphoreGive(descriptor_mutex_);
+    return true;
 }
 
 void UsbCdcHost::DbgClientTaskThunk(void *arg)
@@ -385,6 +540,11 @@ void UsbCdcHost::DbgClientCb(const usb_host_client_event_msg_t *evt, void *arg)
     case USB_HOST_CLIENT_EVENT_NEW_DEV:
     {
         usb_device_handle_t devH = nullptr;
+        // enumeratedDevice() on the CDC task opens the same device through this
+        // client and holds the lock for three non-blocking library calls, so
+        // this wait is short. Without the lock one of the two opens would fail
+        // with ESP_ERR_INVALID_STATE.
+        const bool locked = self->descriptor_mutex_ && xSemaphoreTake(self->descriptor_mutex_, portMAX_DELAY) == pdTRUE;
         if (usb_host_device_open(self->dbg_client_, evt->new_dev.address, &devH) == ESP_OK)
         {
             const usb_device_desc_t *dd = nullptr;
@@ -441,6 +601,10 @@ void UsbCdcHost::DbgClientCb(const usb_host_client_event_msg_t *evt, void *arg)
                 }
             }
             usb_host_device_close(self->dbg_client_, devH);
+        }
+        if (locked)
+        {
+            xSemaphoreGive(self->descriptor_mutex_);
         }
         break;
     }

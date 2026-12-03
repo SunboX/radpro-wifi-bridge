@@ -7,7 +7,7 @@
 Wi-Fi/USB bridge firmware for **Rad Pro class** Geiger counters, built on the excellent open-source Rad Pro firmware from https://github.com/Gissio/radpro.  
 The ESP32-S3 enumerates the detector as a vendor-specific CDC device, provides status over the debug UART, keeps a heartbeat on the on-board WS2812, and mirrors telemetry to MQTT plus supported open-data services. Configuration is handled through a captive portal that stays available as a normal web UI once the device is on the network.
 
-**Compatibility note:** Tested with **Bosean FS‑600**, **FNIRSI GC‑01** running firmware **“Rad Pro 3.0.1”** and **“Rad Pro 3.1test17”**, and **FNIRSI GC‑03** running firmware **“Rad Pro 3.1test17”**. Recent GC‑01 units that enumerate as standard STM32 CDC devices are supported as well. If you encounter problems with other adapters, please open an issue so we can track it. I’m happy to help, but I can’t afford to buy every device — get in touch if you’re able to loan or sponsor hardware for debugging.
+**Compatibility note:** Tested with **Bosean FS‑600**, **Bosean FS‑5000** (CH340) running firmware **“Rad Pro 3.1.1”**, **FNIRSI GC‑01** running firmware **“Rad Pro 3.0.1”** and **“Rad Pro 3.1test17”**, and **FNIRSI GC‑03** running firmware **“Rad Pro 3.1test17”**. Recent GC‑01 units that enumerate as standard STM32 CDC devices are supported as well. If you encounter problems with other adapters, please open an issue so we can track it. I’m happy to help, but I can’t afford to buy every device — get in touch if you’re able to loan or sponsor hardware for debugging.
 
 **Tested Geiger counters**
 
@@ -270,7 +270,7 @@ ESP-IDF and bootloader messages retain their own logging format.
 
 ## Device Telemetry Flow
 
-1. **USB enumeration** uses TinyUSB with a CH34x fallback so the RadPro reliably appears as a CDC device. The bridge starts an open attempt only after the USB host has finished enumerating a device. A device that a vendor driver claims (CH340/CH341/CH9102) is opened only through that driver, never through the generic CDC-ACM path, which would leave the UART baud rate unset.
+1. **USB enumeration** uses TinyUSB with a CH34x fallback so the RadPro reliably appears as a CDC device. The bridge starts an open attempt only after the USB host has finished enumerating a device. A device that a vendor driver claims (CH340/CH341/CH9102) is opened only through that driver, never through the generic CDC-ACM path, which would leave the UART baud rate unset. Before each attempt the bridge reads the VID/PID from the enumerated device, so an "any device" attempt recognizes a claimed device too. When the vendor driver fails, the console shows its error once per device (`USB diag: vendor VCP open failed ... (<error>)`).
 2. **Handshake:** `GET deviceId` logs the raw ID, model, firmware, and locale. Additional metadata (`devicePower`, `deviceBatteryVoltage`, `deviceTime`, `tube` parameters) is fetched immediately afterwards.
 3. **Continuous polling:** `GET devicePower`, `GET tubePulseCount`, and `GET tubeRate` are queued at the configured interval (`readIntervalMs`, clamped to ≥ 500 ms).
 4. **Activity guard:** `devicePower=0`, repeated telemetry timeouts after live data was seen, or a tube pulse counter that stops advancing raises an amber telemetry alarm, clears pending measurement uploads, and suppresses stale tube readings until the detector reports live data again.

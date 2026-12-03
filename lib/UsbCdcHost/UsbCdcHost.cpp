@@ -26,7 +26,7 @@ const Ch34xVcpDriver::PidList Ch34xVcpDriver::pids = {{
 } // namespace UsbCdcHostDetail
 #endif
 
-UsbCdcHost::UsbCdcHost() : tx_mutex_(xSemaphoreCreateMutex()) {}
+UsbCdcHost::UsbCdcHost() : tx_mutex_(xSemaphoreCreateMutex()), descriptor_mutex_(xSemaphoreCreateMutex()) {}
 
 UsbCdcHost::~UsbCdcHost()
 {
@@ -36,6 +36,10 @@ UsbCdcHost::~UsbCdcHost()
     if (tx_mutex_ && !host_installed_)
     {
         vSemaphoreDelete(tx_mutex_);
+    }
+    if (descriptor_mutex_ && !host_installed_)
+    {
+        vSemaphoreDelete(descriptor_mutex_);
     }
 }
 
@@ -117,6 +121,12 @@ bool UsbCdcHost::begin()
     if (!tx_mutex_)
     {
         tx_mutex_ = xSemaphoreCreateMutex();
+    }
+    // Optional: without it enumeratedDevice() reports no VID/PID and the open
+    // pass falls back to the ID the descriptor client recorded.
+    if (!descriptor_mutex_)
+    {
+        descriptor_mutex_ = xSemaphoreCreateMutex();
     }
     firmware_rx_ = xQueueCreate(1024, sizeof(uint8_t));
     if (!tx_q_ || !tx_mutex_ || !firmware_rx_)
