@@ -3,8 +3,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "UsbCdcHost.h"
+#include "UsbOpenPolicy.h"
 #include <array>
 #include <cstring>
+#include <new>
 #include "usb/vcp.hpp"       // VCP service (C++)
 #include "usb/vcp_ch34x.hpp" // CH340/CH341 driver registration
 
@@ -627,16 +629,54 @@ void UsbCdcHost::cdcTask()
                 const uint16_t actual_vid = resolvedVid(vid);
                 const uint16_t actual_pid = resolvedPid(pid);
 
+                // CH34x bridges only work through their vendor driver; see UsbOpenPolicy.h.
+                const bool vendorDriverOnly = UsbOpenPolicy::requiresVendorDriver(actual_vid, actual_pid);
+                esp_err_t vendorOpenError = ESP_OK;
+
 #if __has_include("usb/vcp.hpp")
                 // Prefer vendor-specific VCP drivers first
                 if (!vcp_dev_)
                 {
+                    // VCP::open() installs the CDC-ACM driver on demand; the direct CH34x
+                    // path below has to do the same (already installed is fine).
+                    bool driverReady = true;
+                    if (vendorDriverOnly)
+                    {
+                        const esp_err_t installErr = cdc_acm_host_install(nullptr);
+                        if (installErr != ESP_OK && installErr != ESP_ERR_INVALID_STATE)
+                        {
+                            vendorOpenError = installErr;
+                            driverReady = false;
+                        }
+                    }
                     for (uint8_t iface : kIfaceCandidates)
                     {
+                        if (!driverReady)
+                            break;
                         CdcAcmDevice *v = nullptr;
                         opened_intf_idx_ = iface;
                         ESP_LOGD(TAG, "VCP open attempt iface=%u VID=0x%04X PID=0x%04X", iface, open_vid, open_pid);
-                        if (vid || pid)
+                        if (vendorDriverOnly)
+                        {
+                            // Open the CH34x driver directly so the real error is visible.
+                            try
+                            {
+                                v = new Ch34xVcpDriver(actual_pid, &dev_cfg, opened_intf_idx_);
+                            }
+                            catch (esp_err_t e)
+                            {
+                                v = nullptr;
+                                if (iface == kFirstInterfaceCandidate)
+                                    vendorOpenError = e;
+                            }
+                            catch (const std::bad_alloc &)
+                            {
+                                v = nullptr;
+                                if (iface == kFirstInterfaceCandidate)
+                                    vendorOpenError = ESP_ERR_NO_MEM;
+                            }
+                        }
+                        else if (vid || pid)
                             v = esp_usb::VCP::open(open_vid, open_pid, &dev_cfg, opened_intf_idx_);
                         else
                             v = esp_usb::VCP::open(&dev_cfg, opened_intf_idx_);
@@ -645,8 +685,9 @@ void UsbCdcHost::cdcTask()
                         {
                             vcp_dev_ = v;
                             use_vcp_ = true;
-                            connected_vid_ = actual_vid;
-                            connected_pid_ = actual_pid;
+                            // The device may have been observed while open() was waiting.
+                            connected_vid_ = resolvedVid(vid);
+                            connected_pid_ = resolvedPid(pid);
                             ESP_LOGI(TAG, "CDC/VCP device opened (iface=%u, VID=0x%04X PID=0x%04X)",
                                      opened_intf_idx_, open_vid, open_pid);
                             emitDebugLine(UsbDiagnosticMessages::formatOpenSuccess("VCP",
@@ -671,16 +712,42 @@ void UsbCdcHost::cdcTask()
                 }
 #endif
 
+                if (vendorDriverOnly)
+                {
+                    // Never fall back to the generic CDC path here: it opens the
+                    // endpoints without configuring the CH34x UART, so the
+                    // detector would stay silent until the cable is replugged.
+                    const uint32_t observedSeq = observed_device_seq_;
+                    if (observedSeq != vendorFailureLoggedSeq_ || vendorOpenError != vendorFailureLoggedError_)
+                    {
+                        vendorFailureLoggedSeq_ = observedSeq;
+                        vendorFailureLoggedError_ = vendorOpenError;
+                        emitDebugLine(UsbDiagnosticMessages::formatVendorOpenFailure(actual_vid,
+                                                                                     actual_pid,
+                                                                                     esp_err_to_name(vendorOpenError)));
+                    }
+                    return false;
+                }
+
                 for (uint8_t iface : kIfaceCandidates)
                 {
                     opened_intf_idx_ = iface;
                     ESP_LOGD(TAG, "CDC host open attempt iface=%u VID=0x%04X PID=0x%04X", iface, open_vid, open_pid);
                     esp_err_t err = cdc_acm_host_open(open_vid, open_pid, opened_intf_idx_, &dev_cfg, &dev_);
+                    if (err == ESP_OK && dev_ != nullptr &&
+                        UsbOpenPolicy::requiresVendorDriver(last_observed_vid_, last_observed_pid_))
+                    {
+                        // The CH34x enumerated while the vendor attempts were running. Opened
+                        // generically it would never be configured, so drop it and retry.
+                        (void)cdc_acm_host_close(dev_);
+                        dev_ = nullptr;
+                        return false;
+                    }
                     if (err == ESP_OK && dev_ != nullptr)
                     {
                         use_vcp_ = false;
-                        connected_vid_ = actual_vid;
-                        connected_pid_ = actual_pid;
+                        connected_vid_ = resolvedVid(vid);
+                        connected_pid_ = resolvedPid(pid);
                         ESP_LOGI(TAG, "CDC device opened (iface=%u, VID=0x%04X PID=0x%04X)",
                                  opened_intf_idx_, open_vid, open_pid);
                         emitDebugLine(UsbDiagnosticMessages::formatOpenSuccess("CDC",

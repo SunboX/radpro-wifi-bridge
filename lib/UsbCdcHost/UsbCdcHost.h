@@ -200,6 +200,8 @@ private:
     volatile uint8_t last_observed_class_ = 0;
     std::atomic<unsigned long> observed_device_ready_ms_{0};
     volatile uint32_t observed_device_seq_ = 0;
+    uint32_t vendorFailureLoggedSeq_ = 0;
+    esp_err_t vendorFailureLoggedError_ = ESP_OK;
     volatile uint32_t reported_open_failure_seq_ = 0;
     static void DbgClientTaskThunk(void *arg);
     static void DbgClientCb(const usb_host_client_event_msg_t *evt, void *arg);

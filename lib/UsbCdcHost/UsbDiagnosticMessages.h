@@ -76,6 +76,18 @@ inline String formatOpenFailureSummary(uint16_t vid,
     return String(buffer);
 }
 
+inline String formatVendorOpenFailure(uint16_t vid, uint16_t pid, const char *error)
+{
+    char buffer[128];
+    std::snprintf(buffer,
+                  sizeof(buffer),
+                  "USB diag: vendor VCP open failed for VID=0x%04X PID=0x%04X (%s); retrying without CDC fallback",
+                  static_cast<unsigned>(vid),
+                  static_cast<unsigned>(pid),
+                  error ? error : "unknown");
+    return String(buffer);
+}
+
 inline String formatOpenSuccess(const char *transport, uint8_t interfaceIndex, uint16_t vid, uint16_t pid)
 {
     char buffer[112];
