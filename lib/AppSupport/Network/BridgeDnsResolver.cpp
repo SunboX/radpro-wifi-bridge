@@ -12,6 +12,7 @@
 
 namespace
 {
+// Arduino's own DNS wait was 15 s; keep that caller deadline.
 constexpr uint32_t kWaitMs = 15000;
 BridgeDns::Request request;
 QueueHandle_t queue = nullptr;
@@ -21,13 +22,23 @@ void (*serviceWhileWaiting)() = nullptr;
 std::atomic<bool> ready{false};
 std::atomic<uint32_t> lookups{0}, successes{0}, failures{0}, timeouts{0}, busy{0}, late{0};
 
+/**
+ * Worker task body: resolves each queued request with lwip_getaddrinfo().
+ *
+ * Runs forever on the `bridge-dns` task. Blocks without a timeout for the next
+ * token and inside lwip_getaddrinfo(), whose own DNS retries bound the
+ * lookup. A result for an abandoned request is discarded and counted as late.
+ * The unnamed FreeRTOS task parameter is unused (null).
+ */
 void worker(void *)
 {
     uint8_t token;
     for (;;)
     {
         if (xQueueReceive(queue, &token, portMAX_DELAY) != pdTRUE || !request.workerStart())
+        {
             continue;
+        }
         addrinfo hints{};
         hints.ai_family = AF_INET;
         hints.ai_socktype = SOCK_STREAM;
@@ -38,9 +49,13 @@ void worker(void *)
         const bool ok = error == 0 && result && result->ai_addr && result->ai_family == AF_INET;
         uint32_t address = ok ? reinterpret_cast<sockaddr_in *>(result->ai_addr)->sin_addr.s_addr : 0;
         if (result)
+        {
             lwip_freeaddrinfo(result);
+        }
         if (!request.workerFinish(ok && address != 0, address))
+        {
             ++late;
+        }
     }
 }
 }
@@ -48,13 +63,21 @@ void worker(void *)
 bool BridgeDnsResolver::begin(void (*service)())
 {
     if (ready.load())
+    {
         return true;
+    }
     queue = xQueueCreate(1, sizeof(uint8_t));
     callers = xSemaphoreCreateMutex();
     if (!queue || !callers || xTaskCreate(worker, "bridge-dns", 4096, nullptr, 1, nullptr) != pdPASS)
     {
-        if (queue) vQueueDelete(queue);
-        if (callers) vSemaphoreDelete(callers);
+        if (queue)
+        {
+            vQueueDelete(queue);
+        }
+        if (callers)
+        {
+            vSemaphoreDelete(callers);
+        }
         queue = nullptr;
         callers = nullptr;
         return false;
@@ -74,10 +97,14 @@ BridgeDnsResolver::Snapshot BridgeDnsResolver::snapshot()
 extern "C" int radpro_resolve_hostname(const char *hostname, uint32_t *address)
 {
     if (!address)
+    {
         return 0;
+    }
     *address = 0;
     if (!ready.load() || xSemaphoreTake(callers, pdMS_TO_TICKS(kWaitMs)) != pdTRUE)
+    {
         return 0;
+    }
     if (!request.start(hostname))
     {
         ++busy;
@@ -95,20 +122,29 @@ extern "C" int radpro_resolve_hostname(const char *hostname, uint32_t *address)
         xSemaphoreGive(callers);
         return 0;
     }
+    // Tick arithmetic is unsigned, so the deadline survives tick-count wraparound.
     const TickType_t startedAt = xTaskGetTickCount();
     const bool serviceMqtt = serviceWhileWaiting && xTaskGetCurrentTaskHandle() == serviceTask;
     while (!request.complete() && xTaskGetTickCount() - startedAt < pdMS_TO_TICKS(kWaitMs))
     {
         if (serviceMqtt)
+        {
             serviceWhileWaiting();
+        }
         vTaskDelay(pdMS_TO_TICKS(10));
     }
     bool ok = false;
     if (request.complete())
     {
         ok = request.take(*address);
-        if (ok) ++successes;
-        else ++failures;
+        if (ok)
+        {
+            ++successes;
+        }
+        else
+        {
+            ++failures;
+        }
     }
     else
     {

@@ -15,6 +15,7 @@ using OpenRadiationPortalView::buildMeasurementEnvironmentOptions;
 
 namespace
 {
+/** The links section shows both the map link and the latest-measurement link when both URLs are known. */
 void testLinksSectionIncludesMapAndLatestAnchors()
 {
     const std::string html = buildLinksSection(
@@ -24,6 +25,7 @@ void testLinksSectionIncludesMapAndLatestAnchors()
     assert(html.find("Open latest published measurement") != std::string::npos);
 }
 
+/** Without a latest-measurement URL, the links section explains that it appears after the first successful upload. */
 void testLinksSectionExplainsMissingLatestMeasurement()
 {
     const std::string html = buildLinksSection(
@@ -32,6 +34,7 @@ void testLinksSectionExplainsMissingLatestMeasurement()
     assert(html.find("Latest published measurement becomes available after the first successful upload.") != std::string::npos);
 }
 
+/** The latest-measurement page shows the error message and a link back to the settings. */
 void testLatestMeasurementErrorPageShowsBackLink()
 {
     LatestMeasurementViewModel model;
@@ -42,6 +45,7 @@ void testLatestMeasurementErrorPageShowsBackLink()
     assert(html.find("Back to OpenRadiation settings") != std::string::npos);
 }
 
+/** The latest-measurement page shows the report UUID, value, qualification, and map link. */
 void testLatestMeasurementSuccessPageShowsMeasurementFields()
 {
     LatestMeasurementViewModel model;
@@ -59,6 +63,7 @@ void testLatestMeasurementSuccessPageShowsMeasurementFields()
     assert(html.find("Open on OpenRadiation map") != std::string::npos);
 }
 
+/** The measurement environment dropdown marks only the configured option as selected. */
 void testMeasurementEnvironmentOptionsMarkSelectedValue()
 {
     const std::string html = buildMeasurementEnvironmentOptions("city");
@@ -68,6 +73,10 @@ void testMeasurementEnvironmentOptionsMarkSelectedValue()
 }
 } // namespace
 
+/**
+ * Runs the OpenRadiation portal view tests.
+ * @return 0 when every test passes; a failed assertion aborts the process.
+ */
 int main()
 {
     testLinksSectionIncludesMapAndLatestAnchors();

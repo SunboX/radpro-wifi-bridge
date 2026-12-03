@@ -1,4 +1,7 @@
+// SPDX-FileCopyrightText: 2026 André Fiedler
+//
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "Mqtt/MqttTransport.h"
 #include "Mqtt/MqttWrite.h"
 #include "Runtime/StallRecorder.h"
@@ -8,7 +11,9 @@ size_t MqttTransport::write(const uint8_t *data, size_t size)
 {
     const int socket = fd();
     if (!_connected || socket < 0 || size == 0)
+    {
         return 0;
+    }
     StallRecorder::ScopedStage stage(StallRecorder::Stage::MqttWrite);
     const uint32_t started = millis();
     const int error = MqttWrite::sendPacket(data, size,
@@ -16,7 +21,9 @@ size_t MqttTransport::write(const uint8_t *data, size_t size)
             return ::send(socket, bytes, length, MSG_DONTWAIT);
         }, millis, [] { delay(1); });
     if (!error)
+    {
         return size;
+    }
 
     const uint32_t elapsed = millis() - started;
     StallRecorder::mqttWriteFailed(elapsed, error);
@@ -46,7 +53,9 @@ void MqttTransport::stop()
 bool MqttTransport::takeWriteFailure(WriteFailure &failure)
 {
     if (!failure_.error)
+    {
         return false;
+    }
     failure = failure_;
     failure_.error = 0;
     return true;

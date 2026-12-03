@@ -8,6 +8,7 @@
 #include "Arduino.h"
 #include "Led/LedController.h"
 
+/** In Error mode an MQTT success pulse is suppressed and the LED keeps the error color (red at least as bright as green, no blue). */
 static void testErrorModeSuppressesGreenPulse()
 {
     LedController led;
@@ -24,6 +25,7 @@ static void testErrorModeSuppressesGreenPulse()
     assert(g_neopixel_r >= g_neopixel_g);
 }
 
+/** In DeviceReady mode an MQTT success pulse lights the LED pure green. */
 static void testHealthyModeKeepsGreenPulse()
 {
     LedController led;
@@ -39,6 +41,10 @@ static void testHealthyModeKeepsGreenPulse()
     assert(g_neopixel_b == 0);
 }
 
+/**
+ * Runs the LED controller tests.
+ * @return 0 when every test passes; a failed assertion aborts the process.
+ */
 int main()
 {
     testErrorModeSuppressesGreenPulse();

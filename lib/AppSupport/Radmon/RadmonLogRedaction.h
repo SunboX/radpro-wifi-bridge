@@ -12,15 +12,27 @@ namespace RadmonLogRedaction
 {
 static constexpr const char *kRedactedSecret = "***REDACTED***";
 
+/**
+ * Redacts the `password` parameter from a Radmon submit request target.
+ *
+ * Only the first occurrence (after `?` or `&`) is redacted.
+ *
+ * @param query Request target with a query string.
+ * @return Copy with the password value replaced by `***REDACTED***`, or the
+ *         unchanged input if there is no password parameter.
+ */
 inline String redactQueryForLogs(const String &query)
 {
     int markerStart = query.indexOf("?password=");
+    // strlen("?password=") == strlen("&password=") == 10
     size_t markerLength = 10;
     if (markerStart < 0)
     {
         markerStart = query.indexOf("&password=");
         if (markerStart < 0)
+        {
             return query;
+        }
     }
 
     const size_t valueStart = static_cast<size_t>(markerStart) + markerLength;

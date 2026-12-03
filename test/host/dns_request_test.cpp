@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 André Fiedler
+//
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <cassert>
@@ -7,6 +8,14 @@
 #include <thread>
 #include "Network/DnsRequest.h"
 
+/**
+ * Verifies the BridgeDns::Request lifetime state machine: invalid or overlong names are rejected, only
+ * one lookup runs at a time, an abandoned lookup keeps its name until the worker finishes and its answer
+ * is never delivered to the next caller, a queued lookup abandoned before the worker starts is dropped,
+ * failed lookups report no address, and 2000 real threads racing workerFinish() against abandon() always
+ * leave the request idle.
+ * @return 0 when every assertion passes; a failed assertion aborts the process.
+ */
 int main()
 {
     BridgeDns::Request request;
@@ -47,6 +56,7 @@ int main()
     {
         assert(request.start("race.example"));
         assert(request.workerStart());
+        // Worker thread that completes the lookup while the caller abandons it.
         std::thread worker([&]() { request.workerFinish(true, i); });
         request.abandon();
         worker.join();

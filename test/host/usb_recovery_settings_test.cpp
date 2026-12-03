@@ -6,6 +6,7 @@
 #include <iostream>
 #include "AppConfig/UsbRecoverySettings.h"
 
+/** The USB recovery timeout defaults to 300 s, valid values (0 or 60-3600 s) persist through save/load, and invalid stored values load as the default. */
 void testDefaultsAndPersistence()
 {
     AppConfig config;
@@ -28,6 +29,8 @@ void testDefaultsAndPersistence()
         assert(restored.usbRecoveryTimeoutSeconds == 300);
     }
 }
+
+/** parseMinutes() accepts only plain integers from 1 to 60 minutes, optionally surrounded by whitespace, and converts them to seconds. */
 void testStrictMinuteInput()
 {
     uint32_t seconds = 999;
@@ -35,8 +38,12 @@ void testStrictMinuteInput()
     assert(UsbRecoverySettings::parseMinutes("1", seconds) && seconds == 60);
     assert(UsbRecoverySettings::parseMinutes("60", seconds) && seconds == 3600);
     for (const char *text : {"", "0", "61", "-1", "5x", "1.5", "+5", "4294967296000"})
+    {
         assert(!UsbRecoverySettings::parseMinutes(text, seconds));
+    }
 }
+
+/** Backups round-trip the timeout, old backups without the field keep the current value, and out-of-range or non-numeric values are rejected without changing the config. */
 void testBackupRoundTripAndValidation()
 {
     AppConfig config;
@@ -61,6 +68,11 @@ void testBackupRoundTripAndValidation()
     assert(UsbRecoverySettings::applyConfig(doc.as<JsonVariantConst>(), restored));
     assert(restored.usbRecoveryTimeoutSeconds == 0);
 }
+
+/**
+ * Runs the USB recovery settings tests.
+ * @return 0 when every test passes; a failed assertion aborts the process.
+ */
 int main()
 {
     testDefaultsAndPersistence();

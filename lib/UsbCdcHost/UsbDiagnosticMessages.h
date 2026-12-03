@@ -11,6 +11,17 @@
 
 namespace UsbDiagnosticMessages
 {
+/**
+ * Formats the diagnostic line for a newly enumerated USB device. Called from
+ * the descriptor client callback on the "usb_dbg" task.
+ *
+ * @param address USB device address assigned by the host.
+ * @param vid Vendor ID from the device descriptor.
+ * @param pid Product ID from the device descriptor.
+ * @param deviceClass bDeviceClass from the device descriptor.
+ * @return Line of at most 95 characters (96-byte stack buffer). Allocates the
+ *         returned String on the heap.
+ */
 inline String formatObservedDevice(uint8_t address, uint16_t vid, uint16_t pid, uint8_t deviceClass)
 {
     char buffer[96];
@@ -24,6 +35,15 @@ inline String formatObservedDevice(uint8_t address, uint16_t vid, uint16_t pid, 
     return String(buffer);
 }
 
+/**
+ * Formats the diagnostic line for one interface descriptor.
+ *
+ * @param interfaceNumber bInterfaceNumber.
+ * @param interfaceClass bInterfaceClass.
+ * @param subClass bInterfaceSubClass.
+ * @param protocol bInterfaceProtocol.
+ * @return Line of at most 95 characters (96-byte stack buffer).
+ */
 inline String formatInterfaceDescriptor(uint8_t interfaceNumber,
                                         uint8_t interfaceClass,
                                         uint8_t subClass,
@@ -40,6 +60,15 @@ inline String formatInterfaceDescriptor(uint8_t interfaceNumber,
     return String(buffer);
 }
 
+/**
+ * Formats the diagnostic line for one endpoint descriptor.
+ *
+ * @param endpointAddress bEndpointAddress, bit 7 set for IN endpoints.
+ * @param attributes bmAttributes (transfer type in bits 0-1).
+ * @param maxPacketSize wMaxPacketSize in bytes.
+ * @param interval bInterval polling interval in frames or microframes.
+ * @return Line of at most 111 characters (112-byte stack buffer).
+ */
 inline String formatEndpointDescriptor(uint8_t endpointAddress,
                                        uint8_t attributes,
                                        uint16_t maxPacketSize,
@@ -56,6 +85,18 @@ inline String formatEndpointDescriptor(uint8_t endpointAddress,
     return String(buffer);
 }
 
+/**
+ * Formats the summary logged once per observed device when no open attempt
+ * succeeded. Called from the CDC task.
+ *
+ * @param vid Vendor ID of the last observed device.
+ * @param pid Product ID of the last observed device.
+ * @param deviceClass bDeviceClass of the last observed device.
+ * @param allowlisted Whether the VID/PID allowlist admits the device.
+ * @param firstInterface First interface number tried.
+ * @param lastInterface Last interface number tried, inclusive.
+ * @return Line of at most 127 characters (128-byte stack buffer).
+ */
 inline String formatOpenFailureSummary(uint16_t vid,
                                        uint16_t pid,
                                        uint8_t deviceClass,
@@ -76,6 +117,17 @@ inline String formatOpenFailureSummary(uint16_t vid,
     return String(buffer);
 }
 
+/**
+ * Formats the diagnostic line for a successful open. Called from the CDC task.
+ *
+ * @param transport Driver label such as "VCP" or "CDC". Null prints "CDC".
+ *        Not retained.
+ * @param interfaceIndex Interface number that was opened.
+ * @param vid Vendor ID recorded for the connection.
+ * @param pid Product ID recorded for the connection.
+ * @return Line of at most 111 characters (112-byte stack buffer); a longer
+ *         transport label is truncated by snprintf.
+ */
 inline String formatOpenSuccess(const char *transport, uint8_t interfaceIndex, uint16_t vid, uint16_t pid)
 {
     char buffer[112];

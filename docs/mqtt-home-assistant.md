@@ -39,7 +39,21 @@ Once connected, every RadPro response is forwarded to MQTT. The bridge publishes
   the same topic templates. With default settings it is
   `stat/radpro/esp32s3-<MAC>/availability`.
 
-Every discovered entity uses this availability topic. The MQTT client ID defaults
+- A retained `detector` topic next to `availability` (with default settings
+  `stat/radpro/esp32s3-<MAC>/detector`). It holds the slug of the detector ID
+  currently attached, or `(none)` while no detector is attached or before the
+  attached detector has answered `GET deviceId`.
+
+Every discovered entity requires both topics (`availability_mode: all`): the
+bridge must be `online`, and the `detector` topic must name the entity's own
+detector. Home Assistant creates one device per detector ID. When you unplug a
+detector or connect a different one, the entities of the previous detector
+become unavailable instead of showing their last retained readings as if they
+were current. Entities discovered by firmware 1.15.27 and older only use the
+bridge `availability` topic. They are updated when the bridge announces that
+detector again.
+
+The MQTT client ID defaults
 to `radpro-bridge-esp32s3-<MAC>` and stays the same when a detector connects or
 Wi-Fi reconnects. This lets the broker replace the previous session before the
 bridge announces `online` again. On an unexpected power or
@@ -50,8 +64,7 @@ packet. The bridge also services the MQTT connection while waiting for DNS.
 Pausing publishing for an update, disabling MQTT, or
 changing MQTT settings sends `offline` before disconnecting. Reconnection sends
 `online` and republishes discovery and retained readings. Existing entity unique
-IDs and telemetry topics are unchanged. Availability describes the bridge's
-MQTT connection; it does not indicate whether the detector itself is connected.
+IDs and telemetry topics are unchanged.
 
 If the TCP send buffer stays full for 250 ms, the bridge closes the MQTT
 connection and retries after five seconds. Detector polling continues, and the
@@ -63,8 +76,19 @@ A failed write also records its duration and socket error in the runtime log.
 Topic templating variables:
 
 - `%deviceid%` → lower-case slug of the RadPro device ID.
-- `%DeviceId%` → exact device ID.
+- `%DeviceId%` → same slug as `%deviceid%` (kept for compatibility).
 - `%prefix%` and `%topic%` → inserted into the full topic template to build the final MQTT topic string.
+
+When the base topic contains `%deviceid%` or `%DeviceId%` (the default does), the
+bridge holds back all readings, including `bridgeVersion`, until the detector has
+answered `GET deviceId`. The held retained readings are published as soon as the
+ID is known. Readings therefore always use the detector's topic and never
+appear under a temporary `esp32s3-<MAC>` topic first. Only the `availability`
+and `detector` topics use the bridge ID. Firmware 1.15.27 and older published early readings
+under the bridge ID. If your broker still holds retained messages under
+`stat/radpro/esp32s3-<MAC>/` other than `availability` and `detector`, they are stale and can
+be deleted. With a fixed base topic such as `radpro/fs5000`, readings are
+published immediately.
 
 ## 4. Home Assistant Discovery
 
@@ -77,7 +101,13 @@ As soon as the bridge learns the RadPro device ID it emits MQTT Discovery payloa
 - Device power state
 - Bridge firmware/diagnostics
 
-Entities update in place whenever you rename the device in the portal or change topics. To ensure Home Assistant keeps the discovery data:
+The discovery device block uses the model the detector reports (for example
+`Bosean FS-5000`) and its first word as the manufacturer. Until the detector has
+reported its model, the model is the generic `Rad Pro detector` and the
+manufacturer is left out. Whenever the detector ID, model or firmware changes,
+or you rename the device in the portal or change topics, the bridge sends every
+discovery message again (one per second). Home Assistant then updates the device
+and its entities in place. To ensure Home Assistant keeps the discovery data:
 
 - Keep MQTT retain enabled (default behaviour on the bridge).
 - If you purge retained messages manually, restart the bridge afterward to republish discovery payloads.

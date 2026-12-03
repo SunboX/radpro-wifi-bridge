@@ -1,3 +1,9 @@
+# SPDX-FileCopyrightText: 2026 André Fiedler
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# ESP-IDF project entry point. The included cmake/ scripts compile patched copies of
+# framework sources inside this build without modifying the shared framework packages.
+
 cmake_minimum_required(VERSION 3.16.0)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(radpro-wifi-bridge)

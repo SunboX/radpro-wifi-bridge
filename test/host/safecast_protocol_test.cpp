@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 André Fiedler
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <cassert>
 #include <iostream>
 #include <string>
@@ -6,6 +10,7 @@
 
 namespace
 {
+/** Without the test toggle or a custom URL, the production Safecast API is used. */
 void testResolvesProductionBaseUrlByDefault()
 {
     const std::string url = SafecastProtocol::resolveBaseUrl(
@@ -16,6 +21,7 @@ void testResolvesProductionBaseUrlByDefault()
     assert(url == "https://api.safecast.org");
 }
 
+/** The test toggle selects the Safecast development API. */
 void testResolvesTestBaseUrlWhenRequested()
 {
     const std::string url = SafecastProtocol::resolveBaseUrl(
@@ -26,6 +32,7 @@ void testResolvesTestBaseUrlWhenRequested()
     assert(url == "https://dev.safecast.org");
 }
 
+/** A custom base URL wins over the test toggle and is trimmed of whitespace and the trailing slash. */
 void testCustomBaseUrlOverridesTestToggle()
 {
     const std::string url = SafecastProtocol::resolveBaseUrl(
@@ -36,6 +43,7 @@ void testCustomBaseUrlOverridesTestToggle()
     assert(url == "https://example.invalid/custom");
 }
 
+/** An HTTPS base URL parses to a secure endpoint on port 443 with its base path. */
 void testParsesHttpsBaseUrlWithPath()
 {
     SafecastProtocol::Endpoint endpoint;
@@ -48,6 +56,7 @@ void testParsesHttpsBaseUrlWithPath()
     assert(std::string(endpoint.basePath.c_str()) == "/root");
 }
 
+/** An HTTP base URL with an explicit port parses to an insecure endpoint on that port, without the trailing slash. */
 void testParsesHttpBaseUrlWithExplicitPort()
 {
     SafecastProtocol::Endpoint endpoint;
@@ -60,6 +69,7 @@ void testParsesHttpBaseUrlWithExplicitPort()
     assert(std::string(endpoint.basePath.c_str()) == "/api");
 }
 
+/** The measurement path appends the URL-encoded API key to the endpoint base path. */
 void testBuildsMeasurementPathWithEscapedApiKey()
 {
     SafecastProtocol::Endpoint endpoint;
@@ -70,6 +80,10 @@ void testBuildsMeasurementPathWithEscapedApiKey()
 }
 } // namespace
 
+/**
+ * Runs the Safecast protocol tests.
+ * @return 0 when every test passes; a failed assertion aborts the process.
+ */
 int main()
 {
     testResolvesProductionBaseUrlByDefault();

@@ -24,7 +24,9 @@ BridgeInfoPage::BridgeInfoPage(const PublisherHealth &openSenseMapHealth,
 void BridgeInfoPage::handlePage(WiFiManager *manager)
 {
     if (!manager || !manager->server)
+    {
         return;
+    }
 
     File file = LittleFS.open("/portal/bridge-info.html", "r");
     if (!file)
@@ -41,7 +43,9 @@ void BridgeInfoPage::handlePage(WiFiManager *manager)
 void BridgeInfoPage::handleJson(WiFiManager *manager)
 {
     if (!manager || !manager->server)
+    {
         return;
+    }
     manager->server->send(200, "application/json", collectJson());
 }
 
@@ -87,19 +91,33 @@ String BridgeInfoPage::collectJson() const
 
     IPAddress ip = WiFi.localIP();
     if (ip != IPAddress(0, 0, 0, 0))
+    {
         doc["ipAddress"] = ip.toString();
+    }
     else
+    {
         doc["ipAddress"] = nullptr;
+    }
 
     bool wifiConnected = WiFi.status() == WL_CONNECTED;
     if (wifiConnected)
+    {
         doc["wifiRSSI"] = WiFi.RSSI();
+    }
     else
+    {
         doc["wifiRSSI"] = nullptr;
+    }
 
     doc["macAddress"] = WiFi.macAddress();
 
     JsonObject publishers = doc["publishers"].to<JsonObject>();
+    /**
+     * Adds one publisher's health counters under `publishers.<key>`.
+     *
+     * @param key      JSON member name; must stay valid until serialization.
+     * @param snapshot Publisher health copy; empty strings become null.
+     */
     auto appendHealth = [&publishers](const char *key, const PublisherHealthSnapshot &snapshot) {
         JsonObject json = publishers[key].to<JsonObject>();
         json["enabled"] = snapshot.enabled;
@@ -114,21 +132,37 @@ String BridgeInfoPage::collectJson() const
         json["lastFailureMs"] = snapshot.lastFailureMs;
         json["lastStatusCode"] = snapshot.lastStatusCode;
         if (snapshot.lastStatusLine.length())
+        {
             json["lastStatusLine"] = snapshot.lastStatusLine;
+        }
         else
+        {
             json["lastStatusLine"] = nullptr;
+        }
         if (snapshot.lastError.length())
+        {
             json["lastError"] = snapshot.lastError;
+        }
         else
+        {
             json["lastError"] = nullptr;
+        }
         if (snapshot.lastResponseTrace.length())
+        {
             json["lastResponseTrace"] = snapshot.lastResponseTrace;
+        }
         else
+        {
             json["lastResponseTrace"] = nullptr;
+        }
         if (snapshot.lastReportUuid.length())
+        {
             json["lastReportUuid"] = snapshot.lastReportUuid;
+        }
         else
+        {
             json["lastReportUuid"] = nullptr;
+        }
     };
 
     appendHealth("openSenseMap", openSenseMapHealth_.snapshot());

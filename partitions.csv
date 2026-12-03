@@ -1,3 +1,9 @@
+# SPDX-FileCopyrightText: 2026 André Fiedler
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# 16 MB flash: NVS, OTA data, PHY calibration, two 0x6F0000-byte (about 6.9 MiB) OTA app
+# slots and a 2 MiB LittleFS data partition (subtype spiffs) for the portal assets.
+
 # Name,   Type, SubType, Offset,   Size,     Flags
 nvs,      data, nvs,     0x9000,   0x6000
 otadata,  data, ota,     0xF000,   0x2000

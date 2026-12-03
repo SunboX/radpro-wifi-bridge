@@ -18,6 +18,7 @@
 
 namespace
 {
+    // Start of the LittleFS ("spiffs" subtype) partition in partitions.csv.
     constexpr uint32_t kLittleFsOffset = 0x00E00000;
 }
 
@@ -141,7 +142,9 @@ bool OtaUpdateService::beginPart(const String &path, uint32_t offset, size_t siz
     if (target->isFirmware)
     {
         if (!targetOtaPartition_)
+        {
             targetOtaPartition_ = esp_ota_get_next_update_partition(nullptr);
+        }
         if (!targetOtaPartition_)
         {
             lastError_ = F("No OTA partition available.");
@@ -214,7 +217,9 @@ bool OtaUpdateService::writePartChunk(const uint8_t *data, size_t len)
     }
 
     if (active_.skip)
+    {
         return true;
+    }
 
     if (active_.written + len > active_.expectedSize)
     {
@@ -299,7 +304,9 @@ bool OtaUpdateService::finish()
     for (const auto &part : parts_)
     {
         if (part.skip)
+        {
             continue;
+        }
         if (!part.received)
         {
             lastError_ = F("Missing part data.");
@@ -350,7 +357,9 @@ void OtaUpdateService::EnterUpdateMode(DeviceManager &deviceManager,
                                        bool &updateFlag)
 {
     if (updateFlag)
+    {
         return;
+    }
 
     updateFlag = true;
     deviceManager.stop();
@@ -374,7 +383,9 @@ OtaUpdateService::Status OtaUpdateService::status() const
     for (const auto &part : parts_)
     {
         if (part.received)
+        {
             ++completed;
+        }
     }
     s.partsCompleted = completed;
     return s;
@@ -395,7 +406,9 @@ bool OtaUpdateService::eraseRegion(uint32_t offset, size_t size)
 bool OtaUpdateService::ensureFsUnmounted(uint32_t offset, const String &path)
 {
     if (fsUnmounted_)
+    {
         return true;
+    }
 
     if (offset >= kLittleFsOffset || path.indexOf(F("littlefs")) >= 0)
     {

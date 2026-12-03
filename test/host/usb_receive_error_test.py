@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 André Fiedler
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Exercise the vendored CDC input callback using a controllable USB host."""
 from pathlib import Path

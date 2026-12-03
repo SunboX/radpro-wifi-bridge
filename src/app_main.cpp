@@ -8,6 +8,11 @@
 void setup();
 void loop();
 
+/**
+ * ESP-IDF application entry point. Initializes the Arduino-ESP32 runtime, runs
+ * the sketch `setup()` once and then calls `loop()` forever on the ESP-IDF main
+ * task. Never returns.
+ */
 extern "C" void app_main(void)
 {
     // Initialize Arduino (pins, serial, timers, etc.)

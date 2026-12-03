@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2026 André Fiedler
+
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
 <!DOCTYPE html>
 <html lang="en">
 
@@ -114,6 +120,14 @@
         // Some browsers emit a late InvalidStateError when the serial port is still
         // held by the esptool stub after a successful flash. Suppress those so the
         // UI doesn't show a bogus timeout dialog.
+        /**
+         * Global 'error' / 'unhandledrejection' handler that cancels the default browser
+         * reporting for SerialPort InvalidStateError and "port is already open" failures.
+         * Every other error passes through unchanged.
+         *
+         * @param {ErrorEvent|PromiseRejectionEvent} event Error or rejection event.
+         * @returns {void}
+         */
         function suppressSerialInvalidStateError(event) {
             const msg = event?.message || event?.reason?.message || "";
             const name = event?.error?.name || event?.reason?.name || "";

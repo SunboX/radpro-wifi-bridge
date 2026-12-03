@@ -9,11 +9,13 @@
 
 namespace
 {
+/** readyAt() adds the 250 ms settle delay to the attach time. */
 void testReadyAtAddsSettleDelay()
 {
     assert(UsbAttachDelayPolicy::readyAt(1000) == 1250);
 }
 
+/** remainingDelay() returns only the settle time left, capped at the window, zero when no attach is pending or the deadline passed, and handles 32-bit wraparound. */
 void testSettleWaitUsesOnlyTimeLeftInThisWindow()
 {
     using UsbAttachDelayPolicy::remainingDelay;
@@ -28,6 +30,10 @@ void testSettleWaitUsesOnlyTimeLeftInThisWindow()
 }
 } // namespace
 
+/**
+ * Runs the USB attach delay policy tests.
+ * @return 0 when every test passes; a failed assertion aborts the process.
+ */
 int main()
 {
     testReadyAtAddsSettleDelay();

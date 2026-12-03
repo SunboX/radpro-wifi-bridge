@@ -10,6 +10,7 @@
 
 namespace
 {
+/** The GMCmap account (AID) and Geiger (GID) IDs are masked while the measurement values stay readable. */
 void testRedactsAidAndGidInsideQueryString()
 {
     const String query = "/log2.asp?AID=09049&GID=94667115109&CPM=28.617&ACPM=27.236&uSV=0.26413";
@@ -23,6 +24,7 @@ void testRedactsAidAndGidInsideQueryString()
     assert(redacted.find("uSV=0.26413") != std::string::npos);
 }
 
+/** A query without AID or GID is returned unchanged. */
 void testLeavesQueriesWithoutCredentialsUntouched()
 {
     const String query = "/log2.asp?CPM=28.617&ACPM=27.236&uSV=0.26413";
@@ -31,6 +33,7 @@ void testLeavesQueriesWithoutCredentialsUntouched()
     assert(redacted == query.c_str());
 }
 
+/** AID and GID are masked when GID is the last query parameter. */
 void testRedactsAidAndGidAtEndOfQueryString()
 {
     const String query = "/log2.asp?AID=09049&GID=94667115109";
@@ -40,6 +43,10 @@ void testRedactsAidAndGidAtEndOfQueryString()
 }
 } // namespace
 
+/**
+ * Runs the GMCmap log redaction tests.
+ * @return 0 when every test passes; a failed assertion aborts the process.
+ */
 int main()
 {
     testRedactsAidAndGidInsideQueryString();

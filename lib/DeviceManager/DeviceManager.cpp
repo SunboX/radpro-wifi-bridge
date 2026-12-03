@@ -5,115 +5,59 @@
 #include <DeviceManager.h>
 #include <cstdio>
 #include <time.h>
+#include "DeviceManagerStateLock.h"
+
+// DeviceManager connection lifecycle, command queue, timeouts and retries.
+// Reply parsing lives in DeviceManagerReplies.cpp.
 
 namespace
 {
-    constexpr uint32_t DEVICE_ID_INITIAL_DELAY_MS = 100;
-    constexpr uint32_t DEVICE_ID_RETRY_DELAY_MS = 250;
-    constexpr uint32_t COMMAND_ENQUEUE_RETRY_MS = 50;
-    constexpr uint32_t DEVICE_ID_RESPONSE_TIMEOUT_MS = 12000;
-    constexpr uint8_t DEVICE_ID_MAX_RETRY = 4;
-    constexpr const char *DEVICE_KEEPALIVE_LINE = "Main loop is running.";
+using DeviceManagerInternal::StateLockGuard;
 
-    class StateLockGuard
-    {
-    public:
-        explicit StateLockGuard(SemaphoreHandle_t mutex)
-            : mutex_(mutex),
-              locked_(mutex_ && xSemaphoreTake(mutex_, portMAX_DELAY) == pdTRUE)
-        {
-        }
-
-        ~StateLockGuard()
-        {
-            if (locked_)
-                xSemaphoreGive(mutex_);
-        }
-
-    private:
-        SemaphoreHandle_t mutex_;
-        bool locked_;
-    };
-
-    String extractPayload(const String &trimmed, bool allowBareValue = false)
-    {
-        if (trimmed.startsWith("OK "))
-        {
-            String value = trimmed.substring(3);
-            value.trim();
-            return value;
-        }
-        if (allowBareValue)
-        {
-            String value = trimmed;
-            value.trim();
-            return value;
-        }
-        return String();
-    }
-
-    bool isStrictNumericString(const String &value, bool allowDecimal, bool allowSign = false)
-    {
-        if (!value.length())
-            return false;
-
-        bool sawDigit = false;
-        bool sawDecimal = false;
-        for (size_t i = 0; i < value.length(); ++i)
-        {
-            char c = value[i];
-            if (c >= '0' && c <= '9')
-            {
-                sawDigit = true;
-                continue;
-            }
-            if (allowDecimal && c == '.' && !sawDecimal)
-            {
-                sawDecimal = true;
-                continue;
-            }
-            if (allowSign && i == 0 && (c == '-' || c == '+'))
-                continue;
-            return false;
-        }
-        return sawDigit;
-    }
-
-    bool isUnsignedIntegerString(const String &value)
-    {
-        return isStrictNumericString(value, false, false);
-    }
-
-    bool isDecimalString(const String &value, bool allowSign = false)
-    {
-        return isStrictNumericString(value, true, allowSign);
-    }
-}
+/** Delay before the first `GET deviceId` after enable or attach (ms). */
+constexpr uint32_t DEVICE_ID_INITIAL_DELAY_MS = 100;
+/** Delay before a retried request or a re-synchronization identity probe (ms). */
+constexpr uint32_t DEVICE_ID_RETRY_DELAY_MS = 250;
+/** Delay before re-sending a command whose USB write failed (ms). */
+constexpr uint32_t COMMAND_ENQUEUE_RETRY_MS = 50;
+/** Reply timeout applied to every in-flight command, not only DeviceId (ms). */
+constexpr uint32_t DEVICE_ID_RESPONSE_TIMEOUT_MS = 12000;
+/** DeviceId retries after the first attempt (5 attempts in total). */
+constexpr uint8_t DEVICE_ID_MAX_RETRY = 4;
+} // namespace
 
 DeviceManager *DeviceManager::instance_ = nullptr;
 
 void DeviceManager::HandleConnected()
 {
     if (instance_)
+    {
         instance_->onConnected();
+    }
 }
 
 void DeviceManager::HandleDisconnected()
 {
     if (instance_)
+    {
         instance_->onDisconnected();
+    }
 }
 
 void DeviceManager::HandleLine(const String &line)
 {
     if (instance_)
+    {
         instance_->onLine(line);
+    }
 }
 
 void DeviceManager::HandleRaw(const uint8_t *data, size_t len)
 {
     if (instance_)
+    {
         instance_->onRaw(data, len);
+    }
 }
 
 DeviceManager::DeviceManager(UsbCdcHost &host)
@@ -173,7 +117,9 @@ void DeviceManager::enable(bool active)
 {
     StateLockGuard lock(state_mutex_);
     if (enabled_ == active)
+    {
         return;
+    }
 
     enabled_ = active;
     synchronizing_replies_ = false;
@@ -197,16 +143,26 @@ void DeviceManager::requestStats()
 {
     StateLockGuard lock(state_mutex_);
     if (!enabled_ || !host_.isConnected() || !device_id_logged_)
+    {
         return;
+    }
 
     if (!isCommandPending("GET devicePower") && (!awaiting_response_ || current_command_.command != "GET devicePower"))
+    {
         enqueueCommand("GET devicePower", CommandType::DevicePower, 0, false);
+    }
     if (!isCommandPending("GET tubePulseCount") && (!awaiting_response_ || current_command_.command != "GET tubePulseCount"))
+    {
         enqueueCommand("GET tubePulseCount", CommandType::TubePulseCount, 0, false);
+    }
     if (!isCommandPending("GET tubeRate") && (!awaiting_response_ || current_command_.command != "GET tubeRate"))
+    {
         enqueueCommand("GET tubeRate", CommandType::TubeRate, 0, false);
+    }
     if (!isCommandPending("GET deviceBatteryVoltage") && (!awaiting_response_ || current_command_.command != "GET deviceBatteryVoltage"))
+    {
         enqueueCommand("GET deviceBatteryVoltage", CommandType::DeviceBatteryVoltage, 0, false);
+    }
 
     processQueue();
 }
@@ -215,9 +171,13 @@ void DeviceManager::requestRandomData()
 {
     StateLockGuard lock(state_mutex_);
     if (!enabled_ || !host_.isConnected() || synchronizing_replies_)
+    {
         return;
+    }
     if (!isCommandPending("GET randomData"))
+    {
         enqueueCommand("GET randomData", CommandType::RandomData, 0, true);
+    }
     processQueue();
 }
 
@@ -225,7 +185,9 @@ void DeviceManager::requestDataLog(const String &args)
 {
     StateLockGuard lock(state_mutex_);
     if (!enabled_ || !host_.isConnected() || synchronizing_replies_)
+    {
         return;
+    }
     String cmd = "GET datalog";
     if (args.length())
     {
@@ -240,7 +202,9 @@ void DeviceManager::loop()
 {
     StateLockGuard lock(state_mutex_);
     if (!enabled_)
+    {
         return;
+    }
 
     if (!host_.isConnected())
     {
@@ -266,6 +230,7 @@ void DeviceManager::loop()
             return;
         }
 
+        // Unsigned elapsed time: wraparound-safe.
         if ((millis() - last_request_ms_) > DEVICE_ID_RESPONSE_TIMEOUT_MS)
         {
             if (line_handler_)
@@ -281,9 +246,11 @@ void DeviceManager::loop()
                 // First DeviceId timeout immediately after attach: force a single host restart to re-enumerate cleanly.
                 initial_deviceid_recovery_done_ = true;
                 if (line_handler_)
+                {
                     line_handler_(synchronizing_replies_
                         ? String("USB reply synchronization timed out; restarting USB host once.")
                         : String("DeviceId timed out immediately after attach; restarting USB host once."));
+                }
                 // Teardown waits for CDC callbacks that also take state_mutex_.
                 if (host_.requestRestart())
                 {
@@ -294,12 +261,18 @@ void DeviceManager::loop()
                     return;
                 }
                 if (line_handler_)
+                {
                     line_handler_(String("Could not schedule USB host restart; retrying detector identity."));
+                }
             }
             if (current_command_.type == CommandType::DeviceId)
+            {
                 handleError();
+            }
             else
+            {
                 synchronizeReplies();
+            }
         }
         return;
     }
@@ -321,7 +294,9 @@ void DeviceManager::onConnected()
     current_command_ = PendingCommand{};
 
     if (enabled_)
+    {
         scheduleDeviceId(DEVICE_ID_INITIAL_DELAY_MS, true);
+    }
 
     if (line_handler_)
     {
@@ -348,340 +323,22 @@ void DeviceManager::onDisconnected()
     device_sensitivity_cpm_per_uSv_ = 0.0f;
 
     if (enabled_)
+    {
         scheduleDeviceId(DEVICE_ID_INITIAL_DELAY_MS, true);
+    }
 
     if (line_handler_)
+    {
         line_handler_(String("USB device DISCONNECTED"));
-}
-
-void DeviceManager::onLine(const String &line)
-{
-    StateLockGuard lock(state_mutex_);
-    if (verbose_logging_enabled_ && line_handler_)
-        line_handler_(String("<- Line: ") + line);
-
-    if (!awaiting_response_ || !has_current_command_)
-        return;
-
-    String trimmed = line;
-    trimmed.trim();
-
-    if (trimmed.equalsIgnoreCase(DEVICE_KEEPALIVE_LINE))
-        return;
-
-    if (trimmed.equalsIgnoreCase("ERROR"))
-    {
-        // An error may also belong to the timed-out command. Only an identity
-        // reply establishes a new boundary while resynchronizing.
-        if (!synchronizing_replies_)
-            handleError();
-        return;
-    }
-
-    switch (current_command_.type)
-    {
-    case CommandType::DeviceModel:
-    case CommandType::DeviceFirmware:
-    case CommandType::DeviceLocale:
-    case CommandType::DeviceBatteryPercent:
-    case CommandType::TubeDoseRate:
-        handleSuccess();
-        break;
-    case CommandType::DeviceId:
-    {
-        if (!trimmed.startsWith("OK "))
-            return;
-
-        String payload = trimmed.substring(3);
-        int firstSemi = payload.indexOf(';');
-        int secondSemi = (firstSemi >= 0) ? payload.indexOf(';', firstSemi + 1) : -1;
-        String deviceId;
-
-        // Numeric OK replies are not identity responses and must never release
-        // the synchronization barrier, including during initial connection.
-        if (firstSemi <= 0)
-            return;
-        deviceId = payload.substring(secondSemi > firstSemi ? secondSemi + 1 : firstSemi + 1);
-        deviceId.trim();
-        if (!deviceId.length() ||
-            (synchronizing_replies_ && known_device_id_.length() && deviceId != known_device_id_))
-            return;
-
-        if (synchronizing_replies_ && line_handler_)
-            line_handler_(String("USB reply synchronization complete; detector identity verified."));
-        synchronizing_replies_ = false;
-        known_device_id_ = deviceId;
-
-        if (!device_id_logged_ && line_handler_)
-            line_handler_(String("Device ID: ") + deviceId);
-        device_id_logged_ = true;
-        emitResult(CommandType::DeviceId, deviceId, true);
-
-        if (!device_details_logged_)
-        {
-            String model;
-            String firmware;
-            String locale;
-
-            if (firstSemi > 0)
-            {
-                model = payload.substring(0, firstSemi);
-                model.trim();
-            }
-
-            if (secondSemi > firstSemi && secondSemi > 0)
-            {
-                String firmwareLocale = payload.substring(firstSemi + 1, secondSemi);
-                firmwareLocale.trim();
-                int slash = firmwareLocale.indexOf('/');
-                if (slash >= 0)
-                {
-                    firmware = firmwareLocale.substring(0, slash);
-                    firmware.trim();
-                    locale = firmwareLocale.substring(slash + 1);
-                    locale.trim();
-                }
-                else
-                {
-                    firmware = firmwareLocale;
-                }
-            }
-
-            if (line_handler_)
-            {
-                if (model.length())
-                    line_handler_(String("Device Model: ") + model);
-                if (firmware.length())
-                    line_handler_(String("Firmware: ") + firmware);
-                if (locale.length())
-                    line_handler_(String("Locale: ") + locale);
-            }
-
-            if (model.length())
-                emitResult(CommandType::DeviceModel, model, true);
-            if (firmware.length())
-                emitResult(CommandType::DeviceFirmware, firmware, true);
-            if (locale.length())
-                emitResult(CommandType::DeviceLocale, locale, true);
-
-            device_details_logged_ = true;
-        }
-
-        enqueueCommand("GET devicePower", CommandType::DevicePower, 0, true);
-        enqueueCommand("GET deviceBatteryVoltage", CommandType::DeviceBatteryVoltage, 0, true);
-        enqueueCommand("GET deviceTime", CommandType::DeviceTime, 0, true);
-        enqueueCommand("GET deviceTimeZone", CommandType::DeviceTimeZone, 0, true);
-        enqueueCommand("GET tubeTime", CommandType::TubeTime, 0, true);
-        enqueueCommand("GET tubeSensitivity", CommandType::DeviceSensitivity, 0, true);
-        enqueueCommand("GET tubeDeadTime", CommandType::TubeDeadTime, 0, true);
-        enqueueCommand("GET tubeDeadTimeCompensation", CommandType::TubeDeadTimeCompensation, 0, true);
-
-        handleSuccess();
-        break;
-    }
-    case CommandType::DevicePower:
-    {
-        String value = extractPayload(trimmed);
-        if (value != "0" && value != "1")
-            return;
-        if (line_handler_)
-            line_handler_(String("Device Power: ") + (value == "1" ? "ON" : "OFF"));
-        emitResult(CommandType::DevicePower, value, true);
-        handleSuccess();
-        break;
-    }
-    case CommandType::DeviceBatteryVoltage:
-    {
-        String value = extractPayload(trimmed);
-        if (!isDecimalString(value))
-            return;
-        if (line_handler_)
-            line_handler_(String("Battery Voltage: ") + value + " V");
-        emitResult(CommandType::DeviceBatteryVoltage, value, true);
-
-        float voltage = value.toFloat();
-        float percent = (voltage - 3.0f) * (100.0f / (4.2f - 3.0f));
-        if (percent < 0.0f)
-            percent = 0.0f;
-        if (percent > 100.0f)
-            percent = 100.0f;
-        uint8_t percentInt = static_cast<uint8_t>(percent + 0.5f);
-        if (line_handler_)
-            line_handler_(String("Battery Percent: ") + percentInt + " %");
-        emitResult(CommandType::DeviceBatteryPercent, String(percentInt), true);
-        handleSuccess();
-        break;
-    }
-    case CommandType::DeviceTime:
-    {
-        String value = extractPayload(trimmed);
-        if (!isUnsignedIntegerString(value))
-            return;
-        if (line_handler_)
-        {
-            time_t ts = static_cast<time_t>(value.toInt());
-            struct tm tm_info;
-            gmtime_r(&ts, &tm_info);
-            char buf[32];
-            strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S UTC", &tm_info);
-            line_handler_(String("Device Time: ") + buf + " (" + value + ")");
-        }
-        emitResult(CommandType::DeviceTime, value, true);
-        handleSuccess();
-        break;
-    }
-    case CommandType::DeviceTimeZone:
-    {
-        String zone = extractPayload(trimmed);
-        if (!isDecimalString(zone, true))
-            return;
-        if (line_handler_)
-            line_handler_(String("Device Time Zone: ") + zone);
-        emitResult(CommandType::DeviceTimeZone, zone, true);
-        handleSuccess();
-        break;
-    }
-    case CommandType::DeviceSensitivity:
-    {
-        String sens = extractPayload(trimmed);
-        if (!isDecimalString(sens))
-            return;
-        if (line_handler_)
-            line_handler_(String("Tube Sensitivity: ") + sens + " cpm/µSv/h");
-        emitResult(CommandType::DeviceSensitivity, sens, true);
-        device_sensitivity_cpm_per_uSv_ = sens.toFloat();
-        handleSuccess();
-        break;
-    }
-    case CommandType::TubeTime:
-    {
-        String value = extractPayload(trimmed);
-        if (!isUnsignedIntegerString(value))
-            return;
-        if (line_handler_)
-            line_handler_(String("Tube Lifetime: ") + value + " s");
-        emitResult(CommandType::TubeTime, value, true);
-        handleSuccess();
-        break;
-    }
-    case CommandType::TubePulseCount:
-    {
-        String value = extractPayload(trimmed, true);
-        if (!isUnsignedIntegerString(value))
-            return;
-        if (line_handler_)
-            line_handler_(String("Tube Pulse Count: ") + value);
-        emitResult(CommandType::TubePulseCount, value, true);
-        handleSuccess();
-        break;
-    }
-    case CommandType::TubeRate:
-    {
-        String value = extractPayload(trimmed, true);
-        if (!isDecimalString(value))
-            return;
-        if (line_handler_)
-            line_handler_(String("Tube Rate: ") + value + " cpm");
-        emitResult(CommandType::TubeRate, value, true);
-
-        float rate = value.toFloat();
-        if (rate >= 0.0f)
-        {
-            float sensitivity = device_sensitivity_cpm_per_uSv_;
-            if (sensitivity > 0.0f)
-            {
-                float dose = rate / sensitivity;
-                if (line_handler_)
-                    line_handler_(String("Dose Rate: ") + String(dose, 5) + " µSv/h");
-                emitResult(CommandType::TubeDoseRate, String(dose, 5), true);
-            }
-        }
-        handleSuccess();
-        break;
-    }
-    case CommandType::TubeDeadTime:
-    {
-        String value = extractPayload(trimmed);
-        if (!isDecimalString(value))
-            return;
-        if (line_handler_)
-            line_handler_(String("Tube Dead Time: ") + value + " s");
-        emitResult(CommandType::TubeDeadTime, value, true);
-        handleSuccess();
-        break;
-    }
-    case CommandType::TubeDeadTimeCompensation:
-    {
-        String value = extractPayload(trimmed);
-        if (!isDecimalString(value))
-            return;
-        if (line_handler_)
-            line_handler_(String("Dead Time Compensation: ") + value + " s");
-        emitResult(CommandType::TubeDeadTimeCompensation, value, true);
-        handleSuccess();
-        break;
-    }
-    case CommandType::TubeHVFrequency:
-    {
-        String value = extractPayload(trimmed);
-        if (!isDecimalString(value))
-            return;
-        if (line_handler_)
-            line_handler_(String("HV Frequency: ") + value + " Hz");
-        emitResult(CommandType::TubeHVFrequency, value, true);
-        handleSuccess();
-        break;
-    }
-    case CommandType::TubeHVDutyCycle:
-    {
-        String value = extractPayload(trimmed);
-        if (!isDecimalString(value))
-            return;
-        if (line_handler_)
-            line_handler_(String("HV Duty Cycle: ") + value);
-        emitResult(CommandType::TubeHVDutyCycle, value, true);
-        handleSuccess();
-        break;
-    }
-    case CommandType::RandomData:
-    {
-        if (trimmed.startsWith("OK "))
-        {
-            String value = trimmed.substring(3);
-            value.trim();
-            if (line_handler_)
-                line_handler_(String("Random Data: ") + value);
-            emitResult(CommandType::RandomData, value, true);
-        }
-        handleSuccess();
-        break;
-    }
-    case CommandType::DataLog:
-    {
-        if (trimmed.startsWith("OK "))
-        {
-            String value = trimmed.substring(3);
-            if (line_handler_)
-                line_handler_(String("Data Log: ") + value);
-            emitResult(CommandType::DataLog, value, true);
-        }
-        handleSuccess();
-        break;
-    }
-    case CommandType::Generic:
-    {
-        if (line_handler_)
-            line_handler_(String("") + current_command_.command + " -> " + trimmed);
-        handleSuccess();
-        break;
-    }
     }
 }
 
 void DeviceManager::onRaw(const uint8_t *data, size_t len)
 {
     if (!raw_logging_enabled_ || !raw_handler_)
+    {
         return;
+    }
     raw_handler_(data, len);
 }
 
@@ -696,6 +353,7 @@ void DeviceManager::enqueueCommand(const String &cmd, CommandType type, uint32_t
     entry.command = cmd;
     entry.type = type;
     entry.announce = announce;
+    // May wrap; processQueue() compares it as a signed difference.
     entry.ready_ms = millis() + delay_ms;
     command_queue_.push_back(entry);
 }
@@ -703,11 +361,15 @@ void DeviceManager::enqueueCommand(const String &cmd, CommandType type, uint32_t
 bool DeviceManager::isCommandPending(const String &cmd) const
 {
     if (has_current_command_ && current_command_.command == cmd)
+    {
         return true;
+    }
     for (const auto &entry : command_queue_)
     {
         if (entry.command == cmd)
+        {
             return true;
+        }
     }
     return false;
 }
@@ -715,22 +377,32 @@ bool DeviceManager::isCommandPending(const String &cmd) const
 void DeviceManager::processQueue()
 {
     if (awaiting_response_)
+    {
         return;
+    }
 
     const unsigned long now = millis();
+    // Due checks use the signed difference to ready_ms, which stays correct
+    // across the millis() wraparound for delays below ~24.8 days.
     if (has_current_command_)
     {
         if (static_cast<long>(now - current_command_.ready_ms) >= 0)
+        {
             issueCurrentCommand();
+        }
         return;
     }
     if (command_queue_.empty())
+    {
         return;
+    }
 
     for (auto it = command_queue_.begin(); it != command_queue_.end(); ++it)
     {
         if (synchronizing_replies_ && it->type != CommandType::DeviceId)
+        {
             continue;
+        }
         if (static_cast<long>(now - it->ready_ms) >= 0)
         {
             current_command_ = *it;
@@ -745,10 +417,14 @@ void DeviceManager::processQueue()
 void DeviceManager::issueCurrentCommand()
 {
     if (!has_current_command_ || !host_.isConnected())
+    {
         return;
+    }
 
     if (current_command_.announce && verbose_logging_enabled_ && line_handler_)
+    {
         line_handler_(String("-> Queue: ") + current_command_.command);
+    }
 
     // One request per transaction, including identity probes. Sending multiple
     // terminator variants at once leaves extra replies in the following batch.
@@ -784,7 +460,9 @@ void DeviceManager::synchronizeReplies()
     device_sensitivity_cpm_per_uSv_ = 0.0f;
     synchronizing_replies_ = true;
     if (line_handler_)
+    {
         line_handler_(String("USB reply synchronization lost; discarding late replies until detector identity is verified."));
+    }
     emitResult(failedType, String(), false);
     // The serial stream is ordered. The distinctive identity response comes
     // after the expired command's replies; never advance through numeric
@@ -849,7 +527,9 @@ void DeviceManager::handleError()
     }
 
     if (!retryScheduled)
+    {
         emitResult(current_command_.type, String(), false);
+    }
 
     has_current_command_ = false;
     current_command_ = PendingCommand{};

@@ -47,7 +47,7 @@ You need four values for the RadPro bridge:
 
 ### How the Bridge Publishes
 
-- Tube rate and dose rate are queued until both are available, then sent together via HTTPS with at least 15 seconds between successful uploads. MQTT readings keep their usual cadence.
+- Tube rate and dose rate are queued until both are available, then sent together via HTTPS with at least 15 seconds between successful uploads. The bridge verifies the server certificate against a pinned root CA. MQTT readings keep their usual cadence.
 - Wi-Fi/API failures trigger retries with a short back-off; nothing is sent while the feature is disabled or IDs are missing.
 - HTTP 429 responses pause uploads for at least one minute before retrying with the latest readings.
 - Replies are polled from the main loop with a 60-second deadline. Detector polling, MQTT telemetry and the web interface continue while OpenSenseMap is slow. Fragmented HTTP status lines are kept until the complete line arrives.

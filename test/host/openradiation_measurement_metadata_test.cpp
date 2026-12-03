@@ -17,6 +17,7 @@ using OpenRadiationMeasurementMetadata::tryComputeHitsNumber;
 
 namespace
 {
+/** All five OpenRadiation measurement environment codes are accepted. */
 void testAcceptsKnownMeasurementEnvironmentValues()
 {
     assert(isValidMeasurementEnvironment("city"));
@@ -26,6 +27,7 @@ void testAcceptsKnownMeasurementEnvironmentValues()
     assert(isValidMeasurementEnvironment("plane"));
 }
 
+/** Empty, unknown, and wrongly capitalized environment values are rejected. */
 void testRejectsUnknownMeasurementEnvironmentValues()
 {
     assert(!isValidMeasurementEnvironment(""));
@@ -33,6 +35,7 @@ void testRejectsUnknownMeasurementEnvironmentValues()
     assert(!isValidMeasurementEnvironment("City"));
 }
 
+/** Measurement heights are clamped to 0-100 m. */
 void testClampsMeasurementHeightToSupportedRange()
 {
     assert(clampMeasurementHeight(-1.0f) == 0.0f);
@@ -40,6 +43,7 @@ void testClampsMeasurementHeightToSupportedRange()
     assert(clampMeasurementHeight(120.0f) == 100.0f);
 }
 
+/** hitsNumber is the pulse count delta; a decreasing, non-numeric, negative, or 32-bit overflowing count yields no value. */
 void testComputesHitsNumberFromPulseDelta()
 {
     uint32_t hits = 0;
@@ -51,6 +55,7 @@ void testComputesHitsNumberFromPulseDelta()
     assert(!tryComputeHitsNumber("4294967296", "4294967297", hits));
 }
 
+/** Valid environment, height, accuracy, end time, and hit count are added to the payload. */
 void testAppendsOptionalFieldsToPayload()
 {
     AppConfig config;
@@ -69,6 +74,7 @@ void testAppendsOptionalFieldsToPayload()
     assert(data["hitsNumber"].as<uint32_t>() == 42);
 }
 
+/** An invalid environment, non-positive height or accuracy, and an empty end time are omitted, while the hit count is still added. */
 void testOmitsInvalidOptionalFieldsFromPayload()
 {
     AppConfig config;
@@ -88,6 +94,10 @@ void testOmitsInvalidOptionalFieldsFromPayload()
 }
 } // namespace
 
+/**
+ * Runs the OpenRadiation measurement metadata tests.
+ * @return 0 when every test passes; a failed assertion aborts the process.
+ */
 int main()
 {
     testAcceptsKnownMeasurementEnvironmentValues();

@@ -10,10 +10,18 @@
 
 namespace
 {
+/** Wall clock returned by the gettimeofday() replacement. */
 timeval wallTime{};
+/** Return value of the gettimeofday() replacement; -1 simulates a clock failure. */
 int clockResult = 0;
+/** Expected prefix for a line logged at 2024-01-01 12:34:56.123 UTC. */
 constexpr const char *kUtcPrefix = "[12:34:56.123 UTC] ";
 
+/**
+ * Sets the fake wall clock and makes gettimeofday() succeed again.
+ * @param seconds Seconds since the Unix epoch; 0 means "not synchronized yet".
+ * @param microseconds Sub-second part, 0-999999.
+ */
 void setClock(time_t seconds, long microseconds)
 {
     wallTime.tv_sec = seconds;
@@ -21,6 +29,7 @@ void setClock(time_t seconds, long microseconds)
     clockResult = 0;
 }
 
+/** A line written in several fragments gets one timestamp, taken at its first fragment, on the serial output and in the ring buffer. */
 void testFragmentedWritesShareOneTimestampOnBothOutputs()
 {
     // 2024-01-01 12:34:56.123 UTC.
@@ -38,6 +47,7 @@ void testFragmentedWritesShareOneTimestampOnBothOutputs()
     assert(entries[0].text == String(std::string(kUtcPrefix) + "Tube Rate: 27"));
 }
 
+/** One write with several lines, CRLF endings, and an empty line timestamps each line separately and stores the lines without line endings. */
 void testMultilineAndCrLfWrites()
 {
     setClock(1704112496, 123456);
@@ -54,6 +64,7 @@ void testMultilineAndCrLfWrites()
     assert(entries[2].text == String(std::string(kUtcPrefix) + "Third"));
 }
 
+/** Before the wall clock is set (time 0), lines carry the 64-bit uptime, beyond the 32-bit millis() rollover; afterwards they carry UTC. */
 void testUptimeBeforeSyncAndUtcAfterSync()
 {
     setClock(0, 0);
@@ -72,6 +83,7 @@ void testUptimeBeforeSyncAndUtcAfterSync()
     assert(entries[1].text == String(std::string(kUtcPrefix) + "Synced"));
 }
 
+/** When gettimeofday() fails, lines fall back to the uptime prefix. */
 void testClockFailureUsesUptime()
 {
     setClock(1704112496, 123456);
@@ -83,6 +95,7 @@ void testClockFailureUsesUptime()
     assert(serial.output == "[up 00:00:05.123] No clock\n");
 }
 
+/** A line longer than one entry is split into entries of at most 320 characters that keep its original timestamp, and the next line gets a new one. */
 void testLongLinesAndPartialLinesKeepTheirOriginalTimestamp()
 {
     setClock(1704112496, 123456);
@@ -111,6 +124,7 @@ void testLongLinesAndPartialLinesKeepTheirOriginalTimestamp()
     assert(entries.back().text == "[12:34:57.000 UTC] Next");
 }
 
+/** An empty write produces no output, and the ring buffer keeps only the newest entries up to its capacity with increasing IDs. */
 void testEmptyWritesAndRingBufferBound()
 {
     setClock(1704112496, 123456);
@@ -127,14 +141,24 @@ void testEmptyWritesAndRingBufferBound()
     assert(entries.front().id == 2 && entries.back().id == 3);
     assert(log.latestId() == 3);
 }
-}
+} // namespace
 
+/**
+ * Replaces gettimeofday() for the code under test; run_host_tests.py compiles this test with
+ * -Dgettimeofday=radpro_test_gettimeofday.
+ * @param now Receives the fake wall clock; must not be null.
+ * @return The value of clockResult: 0 on success, -1 to simulate a failure.
+ */
 extern "C" int radpro_test_gettimeofday(timeval *now, void *)
 {
     *now = wallTime;
     return clockResult;
 }
 
+/**
+ * Runs the debug log stream tests.
+ * @return 0 when every test passes; a failed assertion aborts the process.
+ */
 int main()
 {
     testFragmentedWritesShareOneTimestampOnBothOutputs();

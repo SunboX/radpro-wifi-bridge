@@ -17,6 +17,22 @@ from fs_partition import resolve_fs_partition
 
 
 def build_littlefs_image(env, fs_size):
+    """Build ``$BUILD_DIR/littlefs.bin`` from the project's ``data/`` directory with mklittlefs.
+
+    Uses a 4096-byte block size and 256-byte page size, matching the ESP32 flash geometry
+    expected by the Arduino LittleFS driver.
+
+    Args:
+        env: PlatformIO SCons construction environment.
+        fs_size: Filesystem partition size in bytes; the image is created with exactly this size.
+
+    Returns:
+        Path to the generated image.
+
+    Raises:
+        RuntimeError: If the tool-mklittlefs package is not installed.
+        subprocess.CalledProcessError: If mklittlefs fails.
+    """
     project_dir = Path(env["PROJECT_DIR"])
     build_dir = Path(env.subst("$BUILD_DIR"))
     image_path = build_dir / "littlefs.bin"
@@ -46,6 +62,24 @@ def build_littlefs_image(env, fs_size):
 
 
 def upload_filesystem(source, target, env):
+    """PlatformIO post-upload action that rebuilds and flashes the LittleFS image with esptool.
+
+    Does nothing when the partition table has no filesystem partition. Only the ``esptool``
+    upload protocol is supported; other protocols are skipped with a message. Blocks until
+    esptool finishes.
+
+    Args:
+        source: SCons source nodes of the upload target (unused).
+        target: SCons target nodes of the upload target (unused).
+        env: PlatformIO SCons construction environment.
+
+    Returns:
+        None.
+
+    Raises:
+        RuntimeError: If no upload port or esptool package can be found.
+        subprocess.CalledProcessError: If building or flashing the image fails.
+    """
     fs_partition = resolve_fs_partition(env)
     if not fs_partition:
         return

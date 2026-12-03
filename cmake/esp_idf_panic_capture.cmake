@@ -1,4 +1,6 @@
+# SPDX-FileCopyrightText: 2026 André Fiedler
 # SPDX-License-Identifier: GPL-3.0-or-later
+
 # Mirror actual panic output into RTC RAM; the normal panic output is unchanged.
 idf_component_get_property(system_target esp_system COMPONENT_LIB)
 get_target_property(system_sources ${system_target} SOURCES)

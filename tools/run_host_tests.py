@@ -15,8 +15,8 @@ EXTRA_SOURCES = {
     "bridge_led_policy_test": ["src/BridgeDiagnostics.cpp", "lib/AppSupport/Mqtt/MqttFaultPolicy.cpp"],
     "cooperative_pump_test": ["lib/AppSupport/Runtime/CooperativePump.cpp"],
     "debug_log_stream_test": ["lib/AppSupport/Logging/DebugLogStream.cpp"],
-    "device_manager_gc01_metadata_test": ["lib/DeviceManager/DeviceManager.cpp"],
-    "device_manager_reply_sync_test": ["lib/DeviceManager/DeviceManager.cpp"],
+    "device_manager_gc01_metadata_test": ["lib/DeviceManager/DeviceManager.cpp", "lib/DeviceManager/DeviceManagerReplies.cpp"],
+    "device_manager_reply_sync_test": ["lib/DeviceManager/DeviceManager.cpp", "lib/DeviceManager/DeviceManagerReplies.cpp"],
     "device_info_prometheus_test": ["lib/AppSupport/DeviceInfo/DeviceInfoPage.cpp", "lib/AppSupport/DeviceInfo/DeviceInfoStore.cpp"],
     "led_controller_test": ["lib/AppSupport/Led/LedController.cpp"],
     "openradiation_settings_persistence_test": ["lib/AppSupport/AppConfig/AppConfig.cpp"],
@@ -26,6 +26,17 @@ EXTRA_SOURCES = {
 
 
 def main():
+    """Discover, build and run the host tests in ``test/host/``.
+
+    C++ tests are compiled with ``--cxx`` into ``build/host-tests/`` (adding EXTRA_SOURCES) and
+    executed; ``*_test.js`` files run under ``--node`` and ``*_test.py`` files under the current
+    Python interpreter. Each test's output is saved as ``build/host-tests/<name>.log``. With
+    ``--promtool``, the Prometheus fixtures dumped by ``device_info_prometheus_test`` are linted
+    as well.
+
+    Returns:
+        0 when every test passed, 1 when at least one failed.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--filter", default="", help="Run tests whose names contain this string")
     parser.add_argument("--cxx", default="c++", help="C++17 compiler")

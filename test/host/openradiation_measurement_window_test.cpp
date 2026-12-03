@@ -16,6 +16,7 @@ using OpenRadiationMeasurementWindow::replaceMeasurementWindow;
 
 namespace
 {
+/** Arming twice keeps the start time and pulse count of the first window. */
 void testArmCapturesOnlyTheFirstQueuedWindow()
 {
     MeasurementWindowState state;
@@ -26,6 +27,7 @@ void testArmCapturesOnlyTheFirstQueuedWindow()
     assert(std::string(state.startPulseCount.c_str()) == "100");
 }
 
+/** Clearing removes the window and its start pulse count. */
 void testClearResetsTheWindow()
 {
     MeasurementWindowState state;
@@ -36,6 +38,7 @@ void testClearResetsTheWindow()
     assert(std::string(state.startPulseCount.c_str()).empty());
 }
 
+/** An empty start timestamp does not arm a window. */
 void testEmptyTimestampDoesNotArmTheWindow()
 {
     MeasurementWindowState state;
@@ -43,6 +46,7 @@ void testEmptyTimestampDoesNotArmTheWindow()
     assert(!hasMeasurementWindow(state));
 }
 
+/** replaceMeasurementWindow() overwrites an armed window with the new start values. */
 void testReplaceRefreshesQueuedMeasurementWindow()
 {
     MeasurementWindowState state;
@@ -54,6 +58,7 @@ void testReplaceRefreshesQueuedMeasurementWindow()
     assert(std::string(state.startPulseCount.c_str()) == "142");
 }
 
+/** Replacing with an empty timestamp clears the stale window instead of keeping it. */
 void testReplaceClearsStaleWindowWhenTimestampIsMissing()
 {
     MeasurementWindowState state;
@@ -66,6 +71,10 @@ void testReplaceClearsStaleWindowWhenTimestampIsMissing()
 }
 } // namespace
 
+/**
+ * Runs the OpenRadiation measurement window tests.
+ * @return 0 when every test passes; a failed assertion aborts the process.
+ */
 int main()
 {
     testArmCapturesOnlyTheFirstQueuedWindow();

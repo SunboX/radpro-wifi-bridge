@@ -12,6 +12,11 @@
 
 namespace
 {
+/**
+ * Asserts that the most recent command sent to the fake USB host equals @p expected.
+ * @param host Fake USB CDC host that records sent commands.
+ * @param expected Full command line including the trailing CRLF.
+ */
 void expectLastCommand(const UsbCdcHost &host, const char *expected)
 {
     const auto &commands = host.sentCommands();
@@ -19,6 +24,7 @@ void expectLastCommand(const UsbCdcHost &host, const char *expected)
     assert(commands.back() == expected);
 }
 
+/** After a FNIRSI GC-01 identifies itself, the startup metadata sequence queries power, battery, time, time zone, and tube values, but never the HV frequency or duty cycle the GC-01 does not support. */
 void testStartupSkipsUnsupportedHvMetadataQueries()
 {
     setMillis(0);
@@ -71,6 +77,10 @@ void testStartupSkipsUnsupportedHvMetadataQueries()
 }
 } // namespace
 
+/**
+ * Runs the DeviceManager GC-01 metadata tests.
+ * @return 0 when every test passes; a failed assertion aborts the process.
+ */
 int main()
 {
     testStartupSkipsUnsupportedHvMetadataQueries();

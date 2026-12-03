@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 André Fiedler
+//
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <cassert>
@@ -7,17 +8,41 @@
 #include <string>
 #include "Publishing/HttpPublishStatusReader.h"
 
+/** Fake socket client whose received bytes, connection state, and read error the test controls. */
 struct Client
 {
     std::string bytes;
     size_t offset = 0;
     bool open = true;
     bool error = false;
+
+    /**
+     * Reports unread bytes.
+     * @return Bytes not yet read, or -1 when `error` is set.
+     */
     int available() { return error ? -1 : static_cast<int>(bytes.size() - offset); }
+
+    /**
+     * Reports the connection state.
+     * @return `open`.
+     */
     bool connected() { return open; }
+
+    /**
+     * Reads the next byte.
+     * @return The byte as 0-255, or -1 when all bytes were read.
+     */
     int read() { return offset < bytes.size() ? static_cast<unsigned char>(bytes[offset++]) : -1; }
 };
 
+/**
+ * Verifies HttpPublishResponse::StatusReader: poll() never blocks, a partial or split status line is not
+ * a success, the body is left unread, a missing or incomplete reply times out exactly at the deadline
+ * (also across a 32-bit clock wraparound), a closed connection or read error fails early, malformed or
+ * overlong status lines are rejected with a bounded trace, HTTP 429 and 502 are reported as HTTP errors,
+ * and a longer timeout accepts a late reply.
+ * @return 0 when every assertion passes; a failed assertion aborts the process.
+ */
 int main()
 {
     using namespace HttpPublishResponse;
@@ -25,7 +50,9 @@ int main()
     Client client;
     reader.begin(0, 30000);
     for (uint32_t now = 0; now < 12000; now += 10)
+    {
         assert(!reader.poll(client, now)); // Returns immediately; main-loop work can continue.
+    }
     client.bytes = "HTTP/1.1 20";
     assert(!reader.poll(client, 12000));
     assert(!reader.result().success); // A partial code must never count as success.

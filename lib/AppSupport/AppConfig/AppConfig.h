@@ -9,10 +9,12 @@
 #include <Arduino.h>
 #include <Preferences.h>
 
+/** Lower bound for the detector read interval (ms); smaller stored values are raised. */
 constexpr uint32_t kMinReadIntervalMs = 500;
 constexpr uint32_t kDefaultUsbRecoveryTimeoutSeconds = 300;
 constexpr uint32_t kMinUsbRecoveryTimeoutSeconds = 60;
 constexpr uint32_t kMaxUsbRecoveryTimeoutSeconds = 3600;
+// Maximum portal field lengths (characters).
 constexpr size_t kDeviceNameParamLen = 32;
 constexpr size_t kMqttHostParamLen = 64;
 constexpr size_t kMqttClientParamLen = 48;
@@ -40,6 +42,11 @@ constexpr size_t kSafecastLocationNameLen = 80;
 constexpr uint32_t kMinSafecastUploadIntervalSeconds = 60;
 constexpr uint32_t kDefaultSafecastUploadIntervalSeconds = 300;
 
+/**
+ * User configuration edited in the portal and persisted by AppConfigStore in
+ * the Preferences (NVS) namespace "radprocfg". Member initializers are the
+ * factory defaults. Owned by main.cpp and accessed on the Arduino loop task.
+ */
 struct AppConfig
 {
     String deviceName = "RadPro WiFi Bridge";
@@ -90,25 +97,66 @@ struct AppConfig
     bool safecastDebug = false;
 };
 
+/**
+ * Assigns the trimmed @p value to @p target if it differs.
+ *
+ * @param target Field to update in place.
+ * @param value  New text; null is treated as an empty string.
+ * @return True when @p target changed.
+ */
 inline bool UpdateStringIfChanged(String &target, const char *value)
 {
     String trimmed = value ? String(value) : String();
     trimmed.trim();
     if (trimmed == target)
+    {
         return false;
+    }
     target = trimmed;
     return true;
 }
 
+/**
+ * Loads and saves AppConfig in the Preferences (NVS) namespace "radprocfg".
+ * Used from the Arduino loop task; blocking time is that of the NVS flash
+ * operations.
+ */
 class AppConfigStore
 {
 public:
+    /** Creates the store with no pending save request. */
     AppConfigStore();
 
+    /**
+     * Reads all keys present in NVS into @p cfg, keeping the current value for
+     * missing keys. Trims most text fields (not passwords), replaces an
+     * out-of-range USB recovery timeout with the default, raises the read
+     * interval to kMinReadIntervalMs, and restores defaults for an empty
+     * Safecast URL or unit and a too-short Safecast interval.
+     *
+     * @param cfg Configuration to update in place.
+     * @return False if the NVS namespace could not be opened (e.g. never
+     *         written); @p cfg is then unchanged.
+     */
     bool load(AppConfig &cfg);
+
+    /**
+     * Writes every field of @p cfg to NVS.
+     *
+     * @param cfg Configuration to persist.
+     * @return False if the NVS namespace could not be opened. Individual write
+     *         failures are not detected.
+     */
     bool save(const AppConfig &cfg);
 
+    /** Marks that a save is pending; picked up by consumeSaveRequest(). */
     void requestSave();
+
+    /**
+     * Returns and clears the pending-save flag. Polled by WiFiPortalService.
+     *
+     * @return True if requestSave() was called since the last call.
+     */
     bool consumeSaveRequest();
 
 private:

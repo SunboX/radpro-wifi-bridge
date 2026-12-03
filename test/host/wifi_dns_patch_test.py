@@ -107,14 +107,38 @@ file(WRITE "${{CMAKE_BINARY_DIR}}/selected.txt" "${{selected}}")
         subprocess.run([str(binary)], check=True)
 
     class Env:
-        def PioPlatform(self): return self
-        def get_package_dir(self, package): return str(framework)
-        def subst(self, value): return str(work / "build")
-        def File(self, path): return Path(path)
-        def AddBuildMiddleware(self, callback, pattern): self.callback = callback
+        """Minimal SCons/PlatformIO construction environment for tools/arduino_wifi_client.py."""
+
+        def PioPlatform(self):
+            """Return this object as the PlatformIO platform."""
+            return self
+
+        def get_package_dir(self, package):
+            """Return the framework directory under test for any package name."""
+            return str(framework)
+
+        def subst(self, value):
+            """Expand any construction variable to the temporary build directory."""
+            return str(work / "build")
+
+        def File(self, path):
+            """Return the path itself instead of an SCons file node."""
+            return Path(path)
+
+        def AddBuildMiddleware(self, callback, pattern):
+            """Keep the registered middleware so the test can call it directly; the pattern is ignored."""
+            self.callback = callback
+
     class Node:
-        def srcnode(self): return self
-        def get_abspath(self): return str(source)
+        """Minimal SCons source node for the pinned WiFiGeneric.cpp."""
+
+        def srcnode(self):
+            """Return this node as its own source node."""
+            return self
+
+        def get_abspath(self):
+            """Return the path of the WiFiGeneric.cpp source under test."""
+            return str(source)
     env = Env()
     runpy.run_path(str(ROOT / "tools/arduino_wifi_client.py"),
                    init_globals={"env":env,"Import":lambda name:None})

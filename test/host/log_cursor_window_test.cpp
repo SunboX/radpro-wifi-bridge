@@ -10,12 +10,14 @@
 
 namespace
 {
+/** Minimal log entry with the ID and text fields LogCursorWindow::select() reads. */
 struct Entry
 {
     uint32_t id;
     const char *text;
 };
 
+/** Cursor 0 returns every buffered entry without a reset. */
 void testZeroCursorReturnsFullBuffer()
 {
     const std::vector<Entry> entries = {
@@ -32,6 +34,7 @@ void testZeroCursorReturnsFullBuffer()
     assert(window.latestId == 103);
 }
 
+/** A cursor inside the buffer returns only entries newer than that ID. */
 void testCursorReturnsOnlyNewEntries()
 {
     const std::vector<Entry> entries = {
@@ -48,6 +51,7 @@ void testCursorReturnsOnlyNewEntries()
     assert(window.latestId == 103);
 }
 
+/** A cursor older than the oldest buffered entry requests a reset and returns the whole buffer. */
 void testStaleCursorRequestsReset()
 {
     const std::vector<Entry> entries = {
@@ -65,6 +69,10 @@ void testStaleCursorRequestsReset()
 }
 } // namespace
 
+/**
+ * Runs the log cursor window tests.
+ * @return 0 when every test passes; a failed assertion aborts the process.
+ */
 int main()
 {
     testZeroCursorReturnsFullBuffer();

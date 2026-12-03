@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 André Fiedler
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <cassert>
 #include <iostream>
 #include <string>
@@ -6,6 +10,7 @@
 
 namespace
 {
+/** The Safecast api_key query parameter is masked in logged URLs while other parameters stay readable. */
 void testRedactsApiKeyInsideQueryString()
 {
     const String url = "https://api.safecast.org/measurements.json?api_key=abcd1234wxyz&foo=bar";
@@ -16,6 +21,7 @@ void testRedactsApiKeyInsideQueryString()
     assert(redacted.find("foo=bar") != std::string::npos);
 }
 
+/** A URL without api_key is returned unchanged. */
 void testLeavesUrlsWithoutApiKeyUntouched()
 {
     const String url = "https://api.safecast.org/measurements.json?foo=bar";
@@ -24,6 +30,7 @@ void testLeavesUrlsWithoutApiKeyUntouched()
     assert(redacted == url.c_str());
 }
 
+/** maskSecretForDisplay() keeps the first and last four characters and masks the rest. */
 void testMasksApiKeyForDisplay()
 {
     const std::string masked = SafecastLogRedaction::maskSecretForDisplay("abcd1234wxyz").c_str();
@@ -31,6 +38,7 @@ void testMasksApiKeyForDisplay()
     assert(masked == "abcd********wxyz");
 }
 
+/** A key shorter than eight characters is shown only as "Configured". */
 void testReturnsConfiguredPlaceholderWhenKeyTooShort()
 {
     const std::string masked = SafecastLogRedaction::maskSecretForDisplay("abc").c_str();
@@ -39,6 +47,10 @@ void testReturnsConfiguredPlaceholderWhenKeyTooShort()
 }
 } // namespace
 
+/**
+ * Runs the Safecast log redaction tests.
+ * @return 0 when every test passes; a failed assertion aborts the process.
+ */
 int main()
 {
     testRedactsApiKeyInsideQueryString();

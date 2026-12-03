@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 André Fiedler
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "Safecast/SafecastPublisher.h"
 
 #include <ArduinoJson.h>
@@ -11,22 +15,47 @@
 #include "Safecast/SafecastLogRedaction.h"
 #include "Safecast/SafecastPayload.h"
 #include "Safecast/SafecastProtocol.h"
+#include "Runtime/MillisDeadline.h"
 
 namespace
 {
 constexpr unsigned long kResponseWaitMs = 15000;
 constexpr unsigned long kTimeRetryBackoffMs = 10000;
 
+/**
+ * Parses a detector reading for Safecast.
+ *
+ * The whole string must be a finite, non-negative number; whitespace or
+ * trailing text is rejected.
+ *
+ * @param text Reading as reported by the detector (CPM or µSv/h).
+ * @param out Receives the value on success; unchanged on failure.
+ * @return true if the reading is valid.
+ */
 bool parseMeasurementValue(const String &text, float &out)
 {
     char *end = nullptr;
     const float parsed = std::strtof(text.c_str(), &end);
     if (!end || end == text.c_str() || *end != '\0' || !std::isfinite(parsed) || parsed < 0.0f)
+    {
         return false;
+    }
     out = parsed;
     return true;
 }
 
+/**
+ * Reads the rest of an HTTP response after the status line (blocking).
+ *
+ * Waits at most `timeoutMs`, servicing CooperativePump between polls, and
+ * stops early when the server closes the connection.
+ *
+ * @param client Connected client positioned after the status line.
+ * @param timeoutMs Maximum wait in milliseconds.
+ * @param maxBytes Bytes kept; further bytes are read and discarded.
+ * @return Trimmed response excerpt (headers and body), at most `maxBytes`
+ *         long.
+ */
 template <typename Client>
 String readResponseBody(Client &client, unsigned long timeoutMs, size_t maxBytes)
 {
@@ -38,7 +67,9 @@ String readResponseBody(Client &client, unsigned long timeoutMs, size_t maxBytes
         {
             const int ch = client.read();
             if (ch < 0)
+            {
                 break;
+            }
             if (body.length() < maxBytes)
             {
                 const char text[2] = {static_cast<char>(ch), '\0'};
@@ -47,7 +78,9 @@ String readResponseBody(Client &client, unsigned long timeoutMs, size_t maxBytes
         }
 
         if (!client.connected() && client.available() <= 0)
+        {
             break;
+        }
 
         CooperativePump::service();
     }
@@ -82,7 +115,9 @@ void SafecastPublisher::updateConfig()
         SafecastConfig::ResolvedConfig resolved;
         const SafecastConfig::Error error = SafecastConfig::resolve(config_, resolved, true);
         if (error != SafecastConfig::Error::None)
+        {
             configError = SafecastConfig::errorText(error);
+        }
     }
 
     if (configError != lastConfigError_)
@@ -103,7 +138,9 @@ void SafecastPublisher::loop()
 {
     syncHealthState();
     if (paused_)
+    {
         return;
+    }
     publishPending();
 }
 
@@ -111,10 +148,14 @@ void SafecastPublisher::onCommandResult(DeviceManager::CommandType type, const S
 {
     float parsed = 0.0f;
     if (!parseMeasurementValue(value, parsed))
+    {
         return;
+    }
 
     if (type != DeviceManager::CommandType::TubeRate && type != DeviceManager::CommandType::TubeDoseRate)
+    {
         return;
+    }
     const uint32_t now = millis();
     portENTER_CRITICAL(&sampleMux_);
     samples_.observe(type == DeviceManager::CommandType::TubeDoseRate, parsed, now);
@@ -160,7 +201,7 @@ bool SafecastPublisher::publishPending()
 
     const unsigned long now = millis();
     const unsigned long intervalMs = resolved.uploadIntervalSeconds * 1000UL;
-    if (suppressUntilMs_ && now < suppressUntilMs_)
+    if (MillisDeadline::pending(now, suppressUntilMs_))
     {
         syncHealthState();
         return true;
@@ -180,7 +221,7 @@ bool SafecastPublisher::publishPending()
             log_.print("Safecast: ");
             log_.println(buildError);
         }
-        suppressUntilMs_ = now + kTimeRetryBackoffMs;
+        suppressUntilMs_ = MillisDeadline::after(now, kTimeRetryBackoffMs);
         syncHealthState();
         return true;
     }
@@ -191,7 +232,7 @@ bool SafecastPublisher::publishPending()
     if (!result.success)
     {
         const unsigned long retryBackoffMs = intervalMs < 60000UL ? 60000UL : intervalMs;
-        suppressUntilMs_ = millis() + retryBackoffMs;
+        suppressUntilMs_ = MillisDeadline::after(millis(), retryBackoffMs);
     }
     else
     {
@@ -243,16 +284,22 @@ bool SafecastPublisher::makeIsoTimestamp(String &out) const
 {
     const time_t now = time(nullptr);
     if (now <= 0)
+    {
         return false;
+    }
 
     struct tm tmUtc;
     if (!gmtime_r(&now, &tmUtc))
+    {
         return false;
+    }
 
     char buffer[32];
     const size_t written = strftime(buffer, sizeof(buffer), "%Y-%m-%dT%H:%M:%SZ", &tmUtc);
     if (written == 0)
+    {
         return false;
+    }
 
     out = buffer;
     return true;
@@ -319,9 +366,13 @@ bool SafecastPublisher::buildMeasurementFromAverage(const SafecastConfig::Resolv
     outMeasurement.capturedAt = capturedAt;
     outMeasurement.locationName = resolved.locationName;
     if (resolved.hasDeviceId)
+    {
         outMeasurement.deviceId = String(resolved.deviceId);
+    }
     if (resolved.hasHeightCm)
+    {
         outMeasurement.heightCm = String(resolved.heightCm);
+    }
 
     return true;
 }
@@ -358,9 +409,13 @@ bool SafecastPublisher::buildMeasurementFromLatest(const SafecastConfig::Resolve
     outMeasurement.capturedAt = capturedAt;
     outMeasurement.locationName = resolved.locationName;
     if (resolved.hasDeviceId)
+    {
         outMeasurement.deviceId = String(resolved.deviceId);
+    }
     if (resolved.hasHeightCm)
+    {
         outMeasurement.heightCm = String(resolved.heightCm);
+    }
 
     return true;
 }
@@ -401,6 +456,7 @@ SafecastPublisher::UploadResult SafecastPublisher::uploadMeasurement(const Safec
     }
 
     WiFiClient client;
+    // Arduino-ESP32 setTimeout() takes seconds and also bounds the TCP connect.
     client.setTimeout(kResponseWaitMs / 1000);
     return sendRequest(client, resolved, payload, updateHealthState);
 }
@@ -420,7 +476,9 @@ SafecastPublisher::UploadResult SafecastPublisher::sendRequest(Client &client,
     {
         result.errorMessage = "connect failed";
         if (updateHealthState)
+        {
             health_.noteFailure(millis(), result.errorMessage);
+        }
         log_.println("Safecast: connect failed.");
         return result;
     }
@@ -445,7 +503,9 @@ SafecastPublisher::UploadResult SafecastPublisher::sendRequest(Client &client,
     {
         result.errorMessage = "send failed";
         if (updateHealthState)
+        {
             health_.noteFailure(millis(), result.errorMessage);
+        }
         log_.println("Safecast: failed to write request.");
         return result;
     }
@@ -465,11 +525,17 @@ SafecastPublisher::UploadResult SafecastPublisher::sendRequest(Client &client,
     if (!response.success)
     {
         if (!result.statusCode && !response.statusLine.length())
+        {
             result.errorMessage = "no response";
+        }
         else if (!result.responseBody.length())
+        {
             result.errorMessage = response.failure == HttpPublishResponse::FailureKind::HttpError ? String("http error") : String(HttpPublishResponse::failureText(response.failure));
+        }
         else
+        {
             result.errorMessage = result.responseBody;
+        }
 
         if (response.failure == HttpPublishResponse::FailureKind::HttpError)
         {
@@ -488,11 +554,13 @@ SafecastPublisher::UploadResult SafecastPublisher::sendRequest(Client &client,
         }
 
         if (updateHealthState)
+        {
             health_.noteFailure(millis(),
                                 result.errorMessage.length() ? result.errorMessage : String(HttpPublishResponse::failureText(response.failure)),
                                 response.statusCode,
                                 response.statusLine,
                                 result.responseBody.length() ? result.responseBody : response.trace);
+        }
         return result;
     }
 
@@ -504,7 +572,9 @@ SafecastPublisher::UploadResult SafecastPublisher::sendRequest(Client &client,
     }
 
     if (updateHealthState)
+    {
         health_.noteSuccess(millis(), response.statusCode, response.statusLine);
+    }
 
     client.stop();
 

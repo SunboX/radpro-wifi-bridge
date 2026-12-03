@@ -8,17 +8,45 @@
 
 namespace
 {
+/** LittleFS path of the staged detector image. */
 constexpr const char *kStagingFile = "/radpro-update.bin";
+/** STM32 main flash base address; the application and its vector table start here. */
 constexpr uint32_t kFlashBase = 0x08000000;
+/** Flash page size used for erase and for the reserved settings page (bytes). */
 constexpr size_t kPageSize = 0x800;
+/**
+ * AN3155 transport over the UsbCdcHost firmware session, bound to one USB
+ * connection generation so a re-enumerated device is never written to.
+ */
 class UsbTransport : public RadProUpdate::Transport
 {
 public:
+    /**
+     * @param usb        USB host with an active firmware session; must outlive the transport.
+     * @param generation Connection generation captured at upload start.
+     */
     UsbTransport(UsbCdcHost &usb, uint32_t generation) : usb_(usb), generation_(generation) {}
+
+    /**
+     * @param data Bytes to send.
+     * @param size Number of bytes.
+     * @return False if the connection changed or the write failed.
+     */
     bool write(const uint8_t *data, size_t size) override
-    { return usb_.connectionGeneration() == generation_ && usb_.firmwareWrite(data, size); }
+    {
+        return usb_.connectionGeneration() == generation_ && usb_.firmwareWrite(data, size);
+    }
+    /**
+     * @param data    Destination buffer of at least @p size bytes.
+     * @param size    Number of bytes to read.
+     * @param timeout Maximum wait (ms).
+     * @return False on timeout or if the connection changed before or during the read.
+     */
     bool read(uint8_t *data, size_t size, uint32_t timeout) override
-    { return usb_.connectionGeneration() == generation_ && usb_.firmwareRead(data, size, timeout) && usb_.connectionGeneration() == generation_; }
+    {
+        return usb_.connectionGeneration() == generation_ && usb_.firmwareRead(data, size, timeout) && usb_.connectionGeneration() == generation_;
+    }
+    /** Discards bytes already received in the firmware session. */
     void drain() override { usb_.firmwareDrain(); }
 private:
     UsbCdcHost &usb_;
@@ -36,21 +64,41 @@ bool RadProUpdateService::sameConnection() const
 
 bool RadProUpdateService::beginUpload(const String &locale, String &error)
 {
-    if (ownsUsb()) { error = "An update or bootloader recovery is active."; return false; }
+    if (ownsUsb())
+    {
+        error = "An update or bootloader recovery is active.";
+        return false;
+    }
     const auto snap = info_.snapshot();
     const auto *model = RadProUpdate::findModel(snap.model.c_str());
     const auto *image = model ? RadProUpdate::findImage(*model, locale.c_str()) : nullptr;
     if (!usb_.isConnected() || !snap.deviceId.length() || !model || !image ||
         !RadProUpdate::supportsFirmware(snap.firmware.c_str()))
-    { error = "Requires a supported connected detector running stable Rad Pro 3.0.2 or later (3.x)."; return false; }
+    {
+        error = "Requires a supported connected detector running stable Rad Pro 3.0.2 or later (3.x).";
+        return false;
+    }
     // Never include the final settings page in an update.
     if (image->size > model->flashSize - kPageSize || image->size % 4)
-    { error = "Firmware image exceeds the application area."; return false; }
-    if (upload_) upload_.close();
+    {
+        error = "Firmware image exceeds the application area.";
+        return false;
+    }
+    if (upload_)
+    {
+        upload_.close();
+    }
     if (LittleFS.totalBytes() - LittleFS.usedBytes() < image->size + 8192)
-    { error = "Insufficient staging space. Cancel the previous upload first."; return false; }
+    {
+        error = "Insufficient staging space. Cancel the previous upload first.";
+        return false;
+    }
     upload_ = LittleFS.open(kStagingFile, "w");
-    if (!upload_) { error = "Could not create firmware staging file."; return false; }
+    if (!upload_)
+    {
+        error = "Could not create firmware staging file.";
+        return false;
+    }
     model_ = model;
     image_ = image;
     generation_ = usb_.connectionGeneration();
@@ -67,8 +115,15 @@ bool RadProUpdateService::uploadChunk(size_t offset, const uint8_t *data, size_t
 {
     if (busy_ || !upload_ || !image_ || !sameConnection() || offset != uploaded_ ||
         !size || size > 3072 || size > image_->size - uploaded_)
-    { error = "Invalid chunk, offset, or changed USB connection."; return false; }
-    if (upload_.write(data, size) != size) { error = "Staging write failed."; return false; }
+    {
+        error = "Invalid chunk, offset, or changed USB connection.";
+        return false;
+    }
+    if (upload_.write(data, size) != size)
+    {
+        error = "Staging write failed.";
+        return false;
+    }
     uploaded_ += size;
     lastUploadMs_ = millis();
     if (uploaded_ == image_->size)
@@ -82,7 +137,11 @@ bool RadProUpdateService::uploadChunk(size_t offset, const uint8_t *data, size_t
 bool RadProUpdateService::validateImage(String &error)
 {
     File file = LittleFS.open(kStagingFile, "r");
-    if (!file || file.size() != image_->size) { error = "Firmware upload is incomplete."; return false; }
+    if (!file || file.size() != image_->size)
+    {
+        error = "Firmware upload is incomplete.";
+        return false;
+    }
     mbedtls_sha256_context context;
     mbedtls_sha256_init(&context);
     mbedtls_sha256_starts_ret(&context, 0);
@@ -91,26 +150,44 @@ bool RadProUpdateService::validateImage(String &error)
     while (count < image_->size)
     {
         const size_t n = file.read(buffer, std::min(sizeof(buffer), image_->size - count));
-        if (!n) break;
+        if (!n)
+        {
+            break;
+        }
         mbedtls_sha256_update_ret(&context, buffer, n);
         count += n;
     }
     mbedtls_sha256_finish_ret(&context, digest);
     mbedtls_sha256_free(&context);
     char hex[65];
-    for (size_t i = 0; i < 32; ++i) snprintf(hex + i * 2, 3, "%02x", digest[i]);
+    for (size_t i = 0; i < 32; ++i)
+    {
+        snprintf(hex + i * 2, 3, "%02x", digest[i]);
+    }
     if (count != image_->size || strcmp(hex, image_->sha256) != 0)
-    { error = "SHA-256 mismatch: use the official 3.1.1 image for this model and language."; return false; }
+    {
+        error = "SHA-256 mismatch: use the official 3.1.1 image for this model and language.";
+        return false;
+    }
     return true;
 }
 
 bool RadProUpdateService::start(String &error)
 {
     if (busy_ || !image_ || !sameConnection() || uploaded_ != image_->size)
-    { error = "No complete upload for the current USB connection."; return false; }
-    if (!validateImage(error)) return false;
+    {
+        error = "No complete upload for the current USB connection.";
+        return false;
+    }
+    if (!validateImage(error))
+    {
+        return false;
+    }
     // Called on the application task, before launching the worker.
-    if (!recoveryRequired_) resumeManager_ = manager_.enabled();
+    if (!recoveryRequired_)
+    {
+        resumeManager_ = manager_.enabled();
+    }
     manager_.stop();
     busy_ = true;
     done_ = false;
@@ -121,7 +198,10 @@ bool RadProUpdateService::start(String &error)
     {
         busy_ = false;
         phase_ = "failed";
-        if (!recoveryRequired_ && resumeManager_) manager_.start();
+        if (!recoveryRequired_ && resumeManager_)
+        {
+            manager_.start();
+        }
         error = "Could not start update task.";
         error_ = error;
         return false;
@@ -131,8 +211,15 @@ bool RadProUpdateService::start(String &error)
 
 bool RadProUpdateService::cancel(String &error)
 {
-    if (ownsUsb()) { error = "Flashing cannot be cancelled. Retry the staged image or use the upstream installer for recovery."; return false; }
-    if (upload_) upload_.close();
+    if (ownsUsb())
+    {
+        error = "Flashing cannot be cancelled. Retry the staged image or use the upstream installer for recovery.";
+        return false;
+    }
+    if (upload_)
+    {
+        upload_.close();
+    }
     LittleFS.remove(kStagingFile);
     image_ = nullptr;
     uploaded_ = 0;
@@ -150,7 +237,10 @@ void RadProUpdateService::poll()
         if (!recoveryRequired_)
         {
             info_.clearLiveData();
-            if (resumeManager_) manager_.start();
+            if (resumeManager_)
+            {
+                manager_.start();
+            }
         }
     }
     if (!ownsUsb() && upload_ && millis() - lastUploadMs_ > 120000)
@@ -177,7 +267,10 @@ void RadProUpdateService::run()
         LittleFS.remove(kStagingFile);
         phase_ = "complete";
     }
-    else phase_ = "failed";
+    else
+    {
+        phase_ = "failed";
+    }
     done_ = true;
 }
 
@@ -188,9 +281,19 @@ bool RadProUpdateService::readLine(String &line, uint32_t timeout)
     while (millis() - started < timeout && line.length() < 256 && sameConnection())
     {
         uint8_t c;
-        if (!usb_.firmwareRead(&c, 1, 100)) continue;
-        if (c == '\n' && line.length()) { line.trim(); return true; }
-        if (c != '\r') line += static_cast<char>(c);
+        if (!usb_.firmwareRead(&c, 1, 100))
+        {
+            continue;
+        }
+        if (c == '\n' && line.length())
+        {
+            line.trim();
+            return true;
+        }
+        if (c != '\r')
+        {
+            line += static_cast<char>(c);
+        }
     }
     return false;
 }
@@ -202,56 +305,95 @@ bool RadProUpdateService::queryIdentity(String &error)
     String line;
     if (!usb_.firmwareWrite(reinterpret_cast<const uint8_t *>(query), strlen(query)) ||
         !readLine(line, 4000))
-    { error = "Detector identity request failed."; return false; }
+    {
+        error = "Detector identity request failed.";
+        return false;
+    }
     const String prefix = String("OK ") + model_->name + ";";
     const String suffix = String(";") + deviceId_;
     if (!line.startsWith(prefix) || !line.endsWith(suffix))
-    { error = "Detector identity changed; update stopped."; return false; }
+    {
+        error = "Detector identity changed; update stopped.";
+        return false;
+    }
     return true;
 }
 
 bool RadProUpdateService::flash(String &error)
 {
     if (!sameConnection() || !usb_.beginFirmwareSession())
-    { error = "Could not reserve the connected USB detector."; return false; }
+    {
+        error = "Could not reserve the connected USB detector.";
+        return false;
+    }
     if (!recoveryRequired_)
     {
-        if (!queryIdentity(error)) return false;
+        if (!queryIdentity(error))
+        {
+            return false;
+        }
         const char *command = "START bootloader\r\n";
         String line;
         // Once sent, a lost ACK may still mean the detector entered its bootloader.
         recoveryRequired_ = true;
         if (!usb_.firmwareWrite(reinterpret_cast<const uint8_t *>(command), strlen(command)) ||
             !readLine(line, 3000) || line != "OK")
-        { error = "Bootloader entry was not acknowledged. Retry or use the upstream installer."; return false; }
+        {
+            error = "Bootloader entry was not acknowledged. Retry or use the upstream installer.";
+            return false;
+        }
         delay(500);
     }
     if (!usb_.setFirmwareLineCoding(57600, true))
-    { error = "USB adapter cannot configure 57600 baud, 8E1."; return false; }
+    {
+        error = "USB adapter cannot configure 57600 baud, 8E1.";
+        return false;
+    }
     const bool gq = !model_->extendedErase;
     if (gq)
     {
-        if (!usb_.setFirmwareSignals(false, false)) { error = "Could not select GQ bootloader."; return false; }
+        if (!usb_.setFirmwareSignals(false, false))
+        {
+            error = "Could not select GQ bootloader.";
+            return false;
+        }
         delay(50);
-        if (!usb_.setFirmwareSignals(false, true)) { error = "Could not reset GQ detector."; return false; }
+        if (!usb_.setFirmwareSignals(false, true))
+        {
+            error = "Could not reset GQ detector.";
+            return false;
+        }
         delay(500);
     }
     UsbTransport transport(usb_, generation_);
     RadProUpdate::Stm32Bootloader bootloader(transport);
     if (!bootloader.sync() || !bootloader.identify(model_->productId))
-    { error = "Bootloader did not respond with the expected chip ID. No erase was issued."; return false; }
+    {
+        error = "Bootloader did not respond with the expected chip ID. No erase was issued.";
+        return false;
+    }
     File file = LittleFS.open(kStagingFile, "r");
-    if (!file) { error = "Firmware staging file is unavailable."; return false; }
+    if (!file)
+    {
+        error = "Firmware staging file is unavailable.";
+        return false;
+    }
     // Probe read access before erasing. Never unprotect or mass erase a detector.
     uint8_t buffer[256], verify[256];
     if (!bootloader.readBlock(kFlashBase, verify, sizeof(verify)))
-    { error = "Flash read access failed; read-protected devices require the upstream installer."; return false; }
+    {
+        error = "Flash read access failed; read-protected devices require the upstream installer.";
+        return false;
+    }
     phase_ = "erasing";
     const size_t pages = (image_->size + kPageSize - 1) / kPageSize;
     for (size_t page = 0; page < pages; ++page)
     {
         if (!bootloader.erasePage(page, model_->extendedErase))
-        { error = "Page erase failed. Keep power connected and retry the staged image."; return false; }
+        {
+            error = "Page erase failed. Keep power connected and retry the staged image.";
+            return false;
+        }
         progress_ = (page + 1) * 20 / pages;
         delay(1);
     }
@@ -265,7 +407,10 @@ bool RadProUpdateService::flash(String &error)
         if (!file.seek(offset) || file.read(buffer, size) != size ||
             !bootloader.writeBlock(kFlashBase + offset, buffer, size) ||
             !bootloader.readBlock(kFlashBase + offset, verify, size) || memcmp(buffer, verify, size) != 0)
-        { error = "Flash write/readback verification failed. Keep power connected and retry the staged image."; return false; }
+        {
+            error = "Flash write/readback verification failed. Keep power connected and retry the staged image.";
+            return false;
+        }
         written += size;
         progress_ = 20 + written * 75 / image_->size;
         delay(1);
@@ -273,21 +418,43 @@ bool RadProUpdateService::flash(String &error)
     phase_ = "restarting";
     if (gq)
     {
-        if (!usb_.setFirmwareSignals(true, false)) { error = "GQ application reset failed."; return false; }
+        if (!usb_.setFirmwareSignals(true, false))
+        {
+            error = "GQ application reset failed.";
+            return false;
+        }
         delay(50);
-        if (!usb_.setFirmwareSignals(true, true)) { error = "GQ application reset failed."; return false; }
+        if (!usb_.setFirmwareSignals(true, true))
+        {
+            error = "GQ application reset failed.";
+            return false;
+        }
     }
-    else if (!bootloader.go(kFlashBase)) { error = "Application start failed."; return false; }
-    if (!usb_.setFirmwareLineCoding(115200, false)) { error = "Could not restore serial settings."; return false; }
+    else if (!bootloader.go(kFlashBase))
+    {
+        error = "Application start failed.";
+        return false;
+    }
+    if (!usb_.setFirmwareLineCoding(115200, false))
+    {
+        error = "Could not restore serial settings.";
+        return false;
+    }
     delay(2000);
-    if (!queryIdentity(error)) return false;
+    if (!queryIdentity(error))
+    {
+        return false;
+    }
     // Also confirm the installed version/locale; matching identity alone is insufficient.
     const char *query = "GET deviceId\r\n";
     String line;
     usb_.firmwareDrain();
     if (!usb_.firmwareWrite(reinterpret_cast<const uint8_t *>(query), strlen(query)) ||
         !readLine(line, 4000) || line.indexOf(String(";Rad Pro 3.1.1/") + image_->locale + ";") < 0)
-    { error = "Installed firmware version could not be confirmed."; return false; }
+    {
+        error = "Installed firmware version could not be confirmed.";
+        return false;
+    }
     progress_ = 100;
     return true;
 }
@@ -307,13 +474,19 @@ String RadProUpdateService::statusJson() const
     doc["progress"] = progress_.load();
     doc["uploaded"] = uploaded_;
     doc["expected"] = image_ ? image_->size : 0;
-    if (!busy_ || done_) doc["error"] = error_;
+    if (!busy_ || done_)
+    {
+        doc["error"] = error_;
+    }
     if (model)
     {
         JsonArray locales = doc["locales"].to<JsonArray>();
         for (const auto &image : RadProUpdate::images)
         {
-            if (strcmp(image.environment, model->environment)) continue;
+            if (strcmp(image.environment, model->environment))
+            {
+                continue;
+            }
             JsonObject entry = locales.add<JsonObject>();
             entry["locale"] = image.locale;
             entry["size"] = image.size;

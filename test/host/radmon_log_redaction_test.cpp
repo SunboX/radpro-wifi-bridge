@@ -10,6 +10,7 @@
 
 namespace
 {
+/** A password in the middle of a Radmon query is masked while the other parameters stay readable. */
 void testRedactsPasswordValueInsideQueryString()
 {
     const String query = "/radmon.php?function=submit&user=SunboX&password=qUJtkin5qBgvr4E&value=26.292&unit=CPM&value2=0.24267&unit2=uSv/h";
@@ -21,6 +22,7 @@ void testRedactsPasswordValueInsideQueryString()
     assert(redacted.find("value=26.292") != std::string::npos);
 }
 
+/** A query without a password parameter is returned unchanged. */
 void testLeavesQueriesWithoutPasswordUntouched()
 {
     const String query = "/radmon.php?function=submit&user=SunboX&value=26.292&unit=CPM";
@@ -29,6 +31,7 @@ void testLeavesQueriesWithoutPasswordUntouched()
     assert(redacted == query.c_str());
 }
 
+/** A password as the last query parameter is masked through the end of the string. */
 void testRedactsPasswordAtEndOfQueryString()
 {
     const String query = "/radmon.php?function=submit&user=SunboX&password=qUJtkin5qBgvr4E";
@@ -38,6 +41,10 @@ void testRedactsPasswordAtEndOfQueryString()
 }
 } // namespace
 
+/**
+ * Runs the Radmon log redaction tests.
+ * @return 0 when every test passes; a failed assertion aborts the process.
+ */
 int main()
 {
     testRedactsPasswordValueInsideQueryString();

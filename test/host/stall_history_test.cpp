@@ -1,10 +1,23 @@
+// SPDX-FileCopyrightText: 2026 André Fiedler
+//
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "Runtime/StallHistory.h"
 #include <cassert>
 #include <cstring>
 #include <type_traits>
 
 using namespace StallRecorder;
+
+/**
+ * Verifies the StallRecorder::Monitor state machine: an incident opens only when armed and USB replies
+ * or the main loop stall for at least the threshold and three sampling intervals, repeated samples do
+ * not duplicate it, a watchdog reboot closes it as UsbWatchdog, a restored history on the next boot
+ * records recovery once replies resume, the history keeps only History::capacity records, an open
+ * incident left by a power cycle is closed on the next boot, and a slow sampler interval does not
+ * report recovery before a reply arrives.
+ * @return 0 when every assertion passes; a failed assertion aborts the process.
+ */
 int main()
 {
     static_assert(std::is_trivially_copyable<History>::value, "NVS stores a fixed-size record");
@@ -17,7 +30,10 @@ int main()
     assert(!m.observe(1, 5, s, false, 1000));
     assert(!m.observe(1, 5, s, true, 60000));
     assert(m.observe(1, 5, s, true, 1000));
-    for (int i = 0; i < 100; ++i) assert(!m.observe(1, 6, s, true, 1000));
+    for (int i = 0; i < 100; ++i)
+    {
+        assert(!m.observe(1, 6, s, true, 1000));
+    }
     assert(m.history.count == 1);
     s.stage = Stage::Recovery;
     assert(m.observe(1, 7, s, true, 1000, true));

@@ -9,13 +9,16 @@
 
 namespace
 {
+/** Number of testCallback() invocations since the last reset. */
 int callbackHits = 0;
 
+/** Pump callback that counts its invocations in callbackHits. */
 void testCallback()
 {
     ++callbackHits;
 }
 
+/** service() invokes the registered callback once. */
 void testRegisteredCallbackRuns()
 {
     callbackHits = 0;
@@ -24,6 +27,7 @@ void testRegisteredCallbackRuns()
     assert(callbackHits == 1);
 }
 
+/** After clearCallback(), service() no longer invokes the old callback. */
 void testClearingCallbackStopsInvocations()
 {
     callbackHits = 0;
@@ -34,6 +38,10 @@ void testClearingCallbackStopsInvocations()
 }
 } // namespace
 
+/**
+ * Runs the cooperative pump tests.
+ * @return 0 when every test passes; a failed assertion aborts the process.
+ */
 int main()
 {
     testRegisteredCallbackRuns();

@@ -6,6 +6,7 @@
 
 namespace
 {
+// Set in setup() and read on the loop task only.
 CooperativePump::Callback g_callback = nullptr;
 }
 

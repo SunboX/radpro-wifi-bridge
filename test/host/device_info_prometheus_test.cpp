@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 André Fiedler
+//
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <filesystem>
@@ -15,12 +16,24 @@ namespace
 {
 using Type = DeviceManager::CommandType;
 
+/**
+ * Fails the current test case without aborting the whole program.
+ * @param condition Value that must be true.
+ * @param message Failure description reported by main().
+ * @throws std::runtime_error When @p condition is false.
+ */
 void expect(bool condition, const char *message)
 {
     if (!condition)
+    {
         throw std::runtime_error(message);
+    }
 }
 
+/**
+ * Fills the store with a complete GC-01 identity and readings, including a pulse count above 32 bits.
+ * @param store Store to update in place.
+ */
 void populate(DeviceInfoStore &store)
 {
     store.setBridgeFirmware("1.15.13");
@@ -36,6 +49,12 @@ void populate(DeviceInfoStore &store)
     store.update(Type::TubePulseCount, "4294967296");
 }
 
+/**
+ * Renders the Prometheus endpoint through a fake web server and checks the HTTP status and content type.
+ * @param store Store to export.
+ * @return Response body.
+ * @throws std::runtime_error When the status is not 200 or the content type is not text/plain.
+ */
 std::string scrape(DeviceInfoStore &store)
 {
     WebServer server;
@@ -47,16 +66,24 @@ std::string scrape(DeviceInfoStore &store)
     return server.body_.c_str();
 }
 
+/** Metric names of all numeric live readings. */
 const std::vector<std::string> numericNames = {
     "radpro_tube_rate", "radpro_tube_dose_rate", "radpro_tube_pulse_count",
     "radpro_battery_voltage", "radpro_battery_percent"};
 
+/**
+ * Asserts that the exposition contains no sample line for a metric.
+ * @param body Prometheus text exposition.
+ * @param name Metric name.
+ * @throws std::runtime_error When a sample for @p name is present.
+ */
 void expectNoSample(const std::string &body, const std::string &name)
 {
     expect(body.find("\n" + name + " ") == std::string::npos,
            "unavailable measurements must be omitted");
 }
 
+/** Before any reading arrives, radpro_info is exported but no numeric sample is. */
 void testBootOmitsUnavailableReadings()
 {
     DeviceInfoStore store;
@@ -64,9 +91,12 @@ void testBootOmitsUnavailableReadings()
     expect(body.find("radpro_info{") != std::string::npos,
            "device info must remain available before measurements");
     for (const auto &name : numericNames)
+    {
         expectNoSample(body, name);
+    }
 }
 
+/** After a detector disconnect clears the live data, no numeric sample is exported. */
 void testDisconnectOmitsAllLiveReadings()
 {
     DeviceInfoStore store;
@@ -74,9 +104,12 @@ void testDisconnectOmitsAllLiveReadings()
     store.clearLiveData();
     const auto body = scrape(store);
     for (const auto &name : numericNames)
+    {
         expectNoSample(body, name);
+    }
 }
 
+/** Clearing the tube measurements removes their samples but keeps the battery readings. */
 void testClearedMeasurementsPreserveBatteryReadings()
 {
     DeviceInfoStore store;
@@ -92,6 +125,7 @@ void testClearedMeasurementsPreserveBatteryReadings()
            "clearing measurements must preserve available battery percentage");
 }
 
+/** Each missing reading removes only its own sample. */
 void testEachMissingReadingIsOmittedIndependently()
 {
     const Type types[] = {Type::TubeRate, Type::TubeDoseRate, Type::TubePulseCount,
@@ -104,12 +138,17 @@ void testEachMissingReadingIsOmittedIndependently()
         const auto body = scrape(store);
         expectNoSample(body, numericNames[i]);
         for (size_t j = 0; j < numericNames.size(); ++j)
+        {
             if (i != j)
+            {
                 expect(body.find("\n" + numericNames[j] + " ") != std::string::npos,
                        "one missing reading must not remove another reading");
+            }
+        }
     }
 }
 
+/** Readings keep the detector's original text precision, the pulse count is not narrowed to 32 bits, and the body ends with a line feed. */
 void testCompleteReadingsRetainPrecision()
 {
     DeviceInfoStore store;
@@ -124,6 +163,7 @@ void testCompleteReadingsRetainPrecision()
     expect(!body.empty() && body.back() == '\n', "response must end in a line feed");
 }
 
+/** Real zero readings are exported rather than treated as missing. */
 void testZeroReadingsRemainAvailable()
 {
     DeviceInfoStore store;
@@ -134,10 +174,13 @@ void testZeroReadingsRemainAvailable()
     store.update(Type::DeviceBatteryPercent, "0");
     const auto body = scrape(store);
     for (const auto &name : numericNames)
+    {
         expect(body.find("\n" + name + " 0") != std::string::npos,
                "valid zero values must be exported");
+    }
 }
 
+/** Every radpro_info label escapes backslashes, double quotes, and line feeds per the Prometheus text format. */
 void testEveryLabelEscapesSpecialCharacters()
 {
     DeviceInfoStore store;
@@ -157,10 +200,13 @@ void testEveryLabelEscapesSpecialCharacters()
         "locale=\"locale\\\\\\\"\\n\"",
         "device_power=\"power\\\\\\\"\\n\""};
     for (const auto *label : labels)
+    {
         expect(body.find(label) != std::string::npos,
                "every label must escape backslashes, quotes and line feeds");
+    }
 }
 
+/** UTF-8 characters in label values pass through unchanged. */
 void testUtf8LabelsArePreserved()
 {
     DeviceInfoStore store;
@@ -170,6 +216,10 @@ void testUtf8LabelsArePreserved()
            "UTF-8 label values must remain intact");
 }
 
+/**
+ * Writes one .prom exposition per scenario so tools such as promtool can validate the real output.
+ * @param directory Output directory; created if missing. Existing files with the same names are overwritten.
+ */
 void dumpFixtures(const std::filesystem::path &directory)
 {
     std::filesystem::create_directories(directory);
@@ -180,20 +230,52 @@ void dumpFixtures(const std::filesystem::path &directory)
     {
         DeviceInfoStore store;
         if (name != "boot")
+        {
             populate(store);
-        if (name == "disconnected") store.clearLiveData();
-        if (name == "cleared") store.clearMeasurements();
-        if (name == "missing_dose") store.update(Type::TubeDoseRate, "");
-        if (name == "zero") store.update(Type::TubeRate, "0");
-        if (name == "quotes") store.update(Type::DeviceModel, "Vendor GC\"01");
-        if (name == "backslashes") store.update(Type::DeviceModel, "Vendor GC\\01");
-        if (name == "newlines") store.update(Type::DeviceModel, "Vendor GC\n01");
-        if (name == "utf8") store.update(Type::DeviceModel, "Bösean µSv");
+        }
+        if (name == "disconnected")
+        {
+            store.clearLiveData();
+        }
+        if (name == "cleared")
+        {
+            store.clearMeasurements();
+        }
+        if (name == "missing_dose")
+        {
+            store.update(Type::TubeDoseRate, "");
+        }
+        if (name == "zero")
+        {
+            store.update(Type::TubeRate, "0");
+        }
+        if (name == "quotes")
+        {
+            store.update(Type::DeviceModel, "Vendor GC\"01");
+        }
+        if (name == "backslashes")
+        {
+            store.update(Type::DeviceModel, "Vendor GC\\01");
+        }
+        if (name == "newlines")
+        {
+            store.update(Type::DeviceModel, "Vendor GC\n01");
+        }
+        if (name == "utf8")
+        {
+            store.update(Type::DeviceModel, "Bösean µSv");
+        }
         std::ofstream(directory / (name + ".prom")) << scrape(store);
     }
 }
 } // namespace
 
+/**
+ * Runs every Prometheus test case and reports each failure, or dumps the fixture files.
+ * @param argc Argument count.
+ * @param argv `--dump <directory>` writes the fixtures instead of running the tests.
+ * @return 0 when all cases pass or the dump succeeded, 1 when any case failed.
+ */
 int main(int argc, char **argv)
 {
     if (argc == 3 && std::string(argv[1]) == "--dump")
@@ -213,7 +295,10 @@ int main(int argc, char **argv)
     int failures = 0;
     for (const auto &test : tests)
     {
-        try { test.second(); }
+        try
+        {
+            test.second();
+        }
         catch (const std::exception &error)
         {
             std::cerr << "FAIL " << test.first << ": " << error.what() << '\n';
@@ -221,6 +306,8 @@ int main(int argc, char **argv)
         }
     }
     if (!failures)
+    {
         std::cout << "device info Prometheus tests passed (8 cases)\n";
+    }
     return failures ? 1 : 0;
 }

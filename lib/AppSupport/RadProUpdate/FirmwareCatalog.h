@@ -5,7 +5,9 @@
 // Rad Pro 3.1.1 images from https://github.com/Gissio/radpro-installer
 // Source commit: b76d6371ea48bad34e54a2bef237d34116b5607b
 // SHA-256 pins downloaded bytes; these are not upstream digital signatures.
-namespace RadProUpdate {
+namespace RadProUpdate
+{
+/** Every flashable image: one per supported model environment and locale. */
 static constexpr FirmwareImage images[] = {
     {"bosean-fs600", "bg", 45056, "c3198ef7dd8ce8ff388d91b6ed5ad001b58340baa0de665d4c366e079bee2c11"},
     {"bosean-fs600", "cs", 43008, "6cde1976e68bbcba535c50d4146904d27bafe2d6039b70cc1d9af947f51ef8ef"},
@@ -128,10 +130,20 @@ static constexpr FirmwareImage images[] = {
     {"gq-gmc800", "vi", 57344, "de28cee067aa2e20e15e31ce8b0acb90dfd568dc25836206f6ff74057ebbdd33"},
     {"gq-gmc800", "zh_CN", 81920, "b8a0be0caea001b9180810f4c6b81778a21dfae23e02170ab96997ca67fac373"},
 };
-inline const FirmwareImage *findImage(const Model &model, const char *locale) {
+/**
+ * @param model  Supported detector model.
+ * @param locale Firmware language code; must not be null.
+ * @return Pinned image for @p model and @p locale, or null if none exists.
+ */
+inline const FirmwareImage *findImage(const Model &model, const char *locale)
+{
     for (const auto &image : images)
+    {
         if (std::strcmp(image.environment, model.environment) == 0 && std::strcmp(image.locale, locale) == 0)
+        {
             return &image;
+        }
+    }
     return nullptr;
 }
 }

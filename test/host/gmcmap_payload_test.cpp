@@ -10,6 +10,7 @@
 
 namespace
 {
+/** The GMCmap log query carries the account and Geiger IDs, rounded CPM and ACPM, and the dose rate text unchanged. */
 void testBuildsLogQueryWithIntegerCpmValues()
 {
     const String query = GmcMapPayload::buildLogQuery(
@@ -22,6 +23,7 @@ void testBuildsLogQueryWithIntegerCpmValues()
     assert(std::string(query.c_str()) == "/log2.asp?AID=09049&GID=94667115109&CPM=29&ACPM=27&uSV=0.26413");
 }
 
+/** formatCpm() rounds half up to the nearest integer. */
 void testRoundsCpmToNearestInteger()
 {
     assert(std::string(GmcMapPayload::formatCpm(28.49f).c_str()) == "28");
@@ -30,6 +32,10 @@ void testRoundsCpmToNearestInteger()
 }
 } // namespace
 
+/**
+ * Runs the GMCmap payload tests.
+ * @return 0 when every test passes; a failed assertion aborts the process.
+ */
 int main()
 {
     testBuildsLogQueryWithIntegerCpmValues();

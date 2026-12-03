@@ -13,6 +13,7 @@
 #include "Radmon/RadmonLogRedaction.h"
 #include "Radmon/RadmonPortalLinks.h"
 #include "Runtime/CooperativePump.h"
+#include "Runtime/MillisDeadline.h"
 
 namespace
 {
@@ -46,7 +47,9 @@ void RadmonPublisher::loop()
 {
     syncHealthState();
     if (paused_)
+    {
         return;
+    }
     publishPending();
 }
 
@@ -64,7 +67,9 @@ void RadmonPublisher::clearPendingData()
 void RadmonPublisher::onCommandResult(DeviceManager::CommandType type, const String &value)
 {
     if (paused_)
+    {
         return;
+    }
     switch (type)
     {
     case DeviceManager::CommandType::TubeRate:
@@ -95,11 +100,17 @@ void RadmonPublisher::onCommandResult(DeviceManager::CommandType type, const Str
 bool RadmonPublisher::isEnabled() const
 {
     if (!config_.radmonEnabled)
+    {
         return false;
+    }
     if (!config_.radmonUser.length())
+    {
         return false;
+    }
     if (!config_.radmonPassword.length())
+    {
         return false;
+    }
     return true;
 }
 
@@ -136,7 +147,7 @@ bool RadmonPublisher::publishPending()
     }
 
     unsigned long now = millis();
-    if (suppressUntilMs_ && now < suppressUntilMs_)
+    if (MillisDeadline::pending(now, suppressUntilMs_))
     {
         syncHealthState();
         return true;
@@ -178,7 +189,7 @@ bool RadmonPublisher::publishPending()
     }
     else
     {
-        suppressUntilMs_ = millis() + kRetryBackoffMs;
+        suppressUntilMs_ = MillisDeadline::after(millis(), kRetryBackoffMs);
     }
     syncHealthState();
     return true;
@@ -234,9 +245,13 @@ bool RadmonPublisher::sendRequest(const String &query)
         case HttpPublishResponse::FailureKind::NoResponse:
             log_.print("Radmon: no response before ");
             if (client.connected())
+            {
                 log_.println("timeout");
+            }
             else
+            {
                 log_.println("disconnect");
+            }
             health_.noteFailure(millis(), "no response", 0, response.statusLine, response.trace);
             break;
         case HttpPublishResponse::FailureKind::InvalidStatusLine:
@@ -351,7 +366,9 @@ void RadmonPublisher::HandlePortalPost(WebServer &server,
 void RadmonPublisher::SendPortalForm(WiFiPortalService &portal, const String &message)
 {
     if (!portal.manager_.server)
+    {
         return;
+    }
 
     String notice = WiFiPortalService::htmlEscape(message);
     const String stationUrl = RadmonPortalLinks::buildRadmonStationUrl(

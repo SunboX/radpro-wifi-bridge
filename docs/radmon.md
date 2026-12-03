@@ -27,7 +27,8 @@ Use this guide to connect the RadPro WiFi Bridge to [radmon.org](https://radmon.
 
 ### Publishing Behaviour
 
-- The bridge sends `GET https://radmon.org/radmon.php?function=submit&user=<user>&password=<pass>&value=<CPM>&unit=CPM`.
+- The bridge sends `GET http://radmon.org/radmon.php?function=submit&user=<user>&password=<pass>&value=<CPM>&unit=CPM` over plain HTTP (port 80).
+- The request is not encrypted, so the data sending password travels in clear text. Use the dedicated Radmon *data sending* password, never your website login password.
 - When dose rate is available it adds `value2=<µSv/h>&unit2=uSv/h`.
 - Requests are spaced at least 60 seconds apart to stay within radmon.org rate limits.
 - Successful posts clear the retry timer; failures trigger retries with a one-minute back-off.

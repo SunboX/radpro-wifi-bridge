@@ -10,8 +10,8 @@
 
 namespace
 {
-    constexpr time_t kMinValidEpoch = 1704067200; // 2024-01-01
-    constexpr unsigned long kRetryMs = 10000;
+constexpr time_t kMinValidEpoch = 1704067200; // 2024-01-01
+constexpr unsigned long kRetryMs = 10000;
 }
 
 TimeSync::TimeSync(DebugLogStream &log)
@@ -22,7 +22,9 @@ TimeSync::TimeSync(DebugLogStream &log)
 void TimeSync::startSntp()
 {
     if (sntpStarted_)
+    {
         return;
+    }
 
     setenv("TZ", "UTC", 1);
     tzset();
@@ -64,7 +66,9 @@ void TimeSync::requestResync()
 void TimeSync::loop(bool wifiConnected)
 {
     if (synced_ && hasValidRtc())
+    {
         return;
+    }
 
     time_t now = time(nullptr);
     if (now >= kMinValidEpoch)
@@ -74,8 +78,11 @@ void TimeSync::loop(bool wifiConnected)
     }
 
     if (!wifiConnected)
+    {
         return;
+    }
 
+    // Unsigned subtraction keeps the retry spacing correct across millis() wraparound.
     if (!sntpStarted_)
     {
         startSntp();

@@ -19,6 +19,17 @@ original = source.read_text()
 cmake = shutil.which('cmake') or str(packages/'tool-cmake/bin/cmake')
 
 def uninstall(text):
+    """Extract the pinned hub_uninstall() definition from hub.c.
+
+    Args:
+        text: Contents of the ESP-IDF hub.c source.
+
+    Returns:
+        The text from the hub_uninstall() signature up to the following hub_root_start() definition.
+
+    Raises:
+        ValueError: If either marker is missing, which means the pinned framework changed.
+    """
     start=text.index('esp_err_t hub_uninstall(void)'); end=text.index('\nesp_err_t hub_root_start', start)
     return text[start:end]
 

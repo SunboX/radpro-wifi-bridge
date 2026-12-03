@@ -9,18 +9,21 @@
 
 namespace
 {
+/** The observed-device line shows address, VID, PID, and class in hexadecimal. */
 void testFormatsObservedDeviceSummary()
 {
     const String line = UsbDiagnosticMessages::formatObservedDevice(4, 0x1A86, 0x55D4, 0xFF);
     assert(line == "USB diag: observed addr=4 VID=0x1A86 PID=0x55D4 class=0xFF");
 }
 
+/** The open-failure line shows the device IDs, allowlist state, and the tried interface range. */
 void testFormatsOpenFailureSummary()
 {
     const String line = UsbDiagnosticMessages::formatOpenFailureSummary(0x1A86, 0x55D4, 0xFF, true, 0, 2);
     assert(line == "USB diag: open failed for VID=0x1A86 PID=0x55D4 class=0xFF allowlisted=yes ifaces=0-2");
 }
 
+/** The open-success line names the driver, interface, VID, and PID. */
 void testFormatsOpenSuccess()
 {
     const String line = UsbDiagnosticMessages::formatOpenSuccess("VCP", 1, 0x1A86, 0x55D4);
@@ -28,6 +31,10 @@ void testFormatsOpenSuccess()
 }
 } // namespace
 
+/**
+ * Runs the USB diagnostic message tests.
+ * @return 0 when every test passes; a failed assertion aborts the process.
+ */
 int main()
 {
     testFormatsObservedDeviceSummary();

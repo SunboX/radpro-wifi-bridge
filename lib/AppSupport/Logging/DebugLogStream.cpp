@@ -20,7 +20,9 @@ DebugLogStream::DebugLogStream(HardwareSerial &serial, size_t maxEntries)
 DebugLogStream::~DebugLogStream()
 {
     if (mutex_)
+    {
         vSemaphoreDelete(mutex_);
+    }
 }
 
 void DebugLogStream::begin(unsigned long baud)
@@ -66,29 +68,44 @@ size_t DebugLogStream::write(uint8_t ch)
 size_t DebugLogStream::write(const uint8_t *buffer, size_t size)
 {
     if (!size)
+    {
         return 0;
+    }
     if (!mutex_ || xSemaphoreTake(mutex_, portMAX_DELAY) != pdTRUE)
+    {
         return serial_.write(buffer, size);
+    }
 
     size_t written = 0;
     while (written < size)
     {
         if (atLineStart_)
+        {
             startLineLocked();
+        }
 
+        // Write at most one line per pass so each line gets its own prefix.
         size_t end = written;
         while (end < size && buffer[end] != '\n')
+        {
             ++end;
+        }
         if (end < size)
+        {
             ++end;
+        }
 
         const size_t requested = end - written;
         const size_t count = serial_.write(buffer + written, requested);
         for (size_t i = 0; i < count; ++i)
+        {
             appendCharLocked(static_cast<char>(buffer[written + i]));
+        }
         written += count;
         if (count < requested)
+        {
             break;
+        }
     }
     xSemaphoreGive(mutex_);
     return written;
@@ -124,9 +141,13 @@ void DebugLogStream::copyEntries(std::vector<DebugLogEntry> &out) const
 {
     out.clear();
     if (!mutex_)
+    {
         return;
+    }
     if (xSemaphoreTake(mutex_, portMAX_DELAY) != pdTRUE)
+    {
         return;
+    }
 
     out.reserve(entries_.size() + (currentLine_.length() ? 1 : 0));
     for (const auto &entry : entries_)
@@ -147,14 +168,22 @@ uint32_t DebugLogStream::latestId() const
 {
     uint32_t latest = nextId_ ? nextId_ - 1 : 0;
     if (!mutex_)
+    {
         return latest;
+    }
     if (xSemaphoreTake(mutex_, portMAX_DELAY) != pdTRUE)
+    {
         return latest;
+    }
 
     if (!entries_.empty())
+    {
         latest = entries_.back().id;
+    }
     else if (currentLine_.length())
+    {
         latest = nextId_;
+    }
 
     xSemaphoreGive(mutex_);
     return latest;
@@ -164,13 +193,19 @@ size_t DebugLogStream::entryCount() const
 {
     size_t count = 0;
     if (!mutex_)
+    {
         return count;
+    }
     if (xSemaphoreTake(mutex_, portMAX_DELAY) != pdTRUE)
+    {
         return count;
+    }
 
     count = entries_.size();
     if (currentLine_.length())
+    {
         ++count;
+    }
 
     xSemaphoreGive(mutex_);
     return count;
@@ -179,10 +214,14 @@ size_t DebugLogStream::entryCount() const
 void DebugLogStream::appendCharLocked(char c)
 {
     if (c == '\r')
+    {
         return;
+    }
 
     if (!currentLine_.length())
+    {
         currentLine_ = linePrefix_;
+    }
 
     if (c == '\n')
     {
@@ -194,6 +233,7 @@ void DebugLogStream::appendCharLocked(char c)
 
     currentLine_ += c;
 
+    // Bounds the heap used per history entry; longer output continues as a new entry.
     constexpr size_t kMaxLineLength = 320;
     if (currentLine_.length() >= kMaxLineLength)
     {

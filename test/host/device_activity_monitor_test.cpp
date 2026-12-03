@@ -9,6 +9,7 @@
 
 namespace
 {
+/** A detector reporting power off raises the PowerOff fault, which suppresses pulse count, rate, and dose telemetry but not the power state itself. */
 void testPowerOffTriggersTelemetryFault()
 {
     DeviceActivityMonitor monitor;
@@ -23,6 +24,7 @@ void testPowerOffTriggersTelemetryFault()
     assert(!monitor.shouldSuppressTelemetry(DeviceManager::CommandType::DevicePower));
 }
 
+/** A later power-on reply clears the PowerOff fault. */
 void testPowerOnClearsPowerFault()
 {
     DeviceActivityMonitor monitor;
@@ -34,6 +36,7 @@ void testPowerOnClearsPowerFault()
     assert(!monitor.hasFault());
 }
 
+/** An unchanged pulse count raises StalePulseCount only once the stale timeout has elapsed, and then suppresses telemetry. */
 void testStalePulseCountTriggersAfterTimeout()
 {
     DeviceActivityMonitor monitor;
@@ -51,6 +54,7 @@ void testStalePulseCountTriggersAfterTimeout()
     assert(monitor.shouldSuppressTelemetry(DeviceManager::CommandType::TubeRate));
 }
 
+/** An advancing pulse count clears the StalePulseCount fault. */
 void testPulseCountAdvanceClearsStaleFault()
 {
     DeviceActivityMonitor monitor;
@@ -64,6 +68,7 @@ void testPulseCountAdvanceClearsStaleFault()
     assert(!monitor.hasFault());
 }
 
+/** After telemetry was received, a second consecutive telemetry failure at least the timeout after the last success raises TelemetryTimeout; a single failure does not. */
 void testRepeatedTelemetryFailuresTriggerFaultAfterKnownTelemetry()
 {
     DeviceActivityMonitor monitor;
@@ -82,6 +87,7 @@ void testRepeatedTelemetryFailuresTriggerFaultAfterKnownTelemetry()
     assert(monitor.shouldSuppressTelemetry(DeviceManager::CommandType::TubeRate));
 }
 
+/** A successful telemetry reply clears the TelemetryTimeout fault. */
 void testTelemetrySuccessClearsTelemetryTimeoutFault()
 {
     DeviceActivityMonitor monitor;
@@ -98,6 +104,10 @@ void testTelemetrySuccessClearsTelemetryTimeoutFault()
 }
 } // namespace
 
+/**
+ * Runs the device activity monitor tests.
+ * @return 0 when every test passes; a failed assertion aborts the process.
+ */
 int main()
 {
     testPowerOffTriggersTelemetryFault();

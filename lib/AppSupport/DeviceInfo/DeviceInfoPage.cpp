@@ -7,6 +7,13 @@
 
 namespace
 {
+/**
+ * Appends @p value as a Prometheus label value, escaping backslash, double
+ * quote and line feed as the text exposition format requires.
+ *
+ * @param metrics Output buffer; modified in place.
+ * @param value   Raw label value.
+ */
 void appendPrometheusLabelValue(String &metrics, const String &value)
 {
     for (size_t i = 0; i < value.length(); ++i)
@@ -35,7 +42,9 @@ DeviceInfoPage::DeviceInfoPage(DeviceInfoStore &store) : store_(store) {}
 void DeviceInfoPage::handlePage(WiFiManager *manager)
 {
     if (!manager || !manager->server)
+    {
         return;
+    }
 
     File file = LittleFS.open("/portal/device-info.html", "r");
     if (!file)
@@ -52,14 +61,18 @@ void DeviceInfoPage::handlePage(WiFiManager *manager)
 void DeviceInfoPage::handleJson(WiFiManager *manager)
 {
     if (!manager || !manager->server)
+    {
         return;
+    }
     manager->server->send(200, "application/json", store_.toJson());
 }
 
 void DeviceInfoPage::handlePrometheus(WiFiManager *manager)
 {
     if (!manager || !manager->server)
+    {
         return;
+    }
 
     DeviceInfoSnapshot snap = store_.snapshot();
     String metrics;

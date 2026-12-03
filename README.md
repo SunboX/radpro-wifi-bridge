@@ -112,7 +112,7 @@ On macOS, pass `--sdk <path-to-MacOSX.sdk>` if the compiler needs an explicit SD
 
 ## Wi-Fi Configuration Portal
 
-`WiFiPortalService` keeps the setup UI reachable whether the bridge is broadcasting a captive portal (`<deviceName> Setup`) or already joined to your LAN (`http://<device-ip>/`). Use it to edit Wi-Fi credentials, toggle MQTT/OpenSenseMap/OpenRadiation/Safecast/GMCMap/Radmon publishers, or trigger a remote restart (`/restart`). All changes are persisted to NVS immediately and the console logs SSID/IP/RSSI updates for quick troubleshooting.
+`WiFiPortalService` keeps the setup UI reachable whether the bridge is broadcasting a captive portal (`<deviceName> Setup`) or already joined to your LAN (`http://<device-ip>/`). Use it to edit Wi-Fi credentials, toggle MQTT/OpenSenseMap/OpenRadiation/Safecast/GMCMap/Radmon publishers, or trigger a remote restart (menu button, `POST /restart` with the portal's CSRF token; other methods get `405`). All changes are persisted to NVS immediately and the console logs SSID/IP/RSSI updates for quick troubleshooting.
 
 ![Wi-Fi portal Main Menu](docs/pictures/radpro_wifi_bridge_screens/Main_Menu.png)
 
@@ -270,7 +270,7 @@ ESP-IDF and bootloader messages retain their own logging format.
 
 ## Device Telemetry Flow
 
-1. **USB enumeration** uses TinyUSB with a CH34x fallback so the RadPro reliably appears as a CDC device.
+1. **USB enumeration** uses TinyUSB with a CH34x fallback so the RadPro reliably appears as a CDC device. The bridge starts an open attempt only after the USB host has finished enumerating a device. A device that a vendor driver claims (CH340/CH341/CH9102) is opened only through that driver, never through the generic CDC-ACM path, which would leave the UART baud rate unset.
 2. **Handshake:** `GET deviceId` logs the raw ID, model, firmware, and locale. Additional metadata (`devicePower`, `deviceBatteryVoltage`, `deviceTime`, `tube` parameters) is fetched immediately afterwards.
 3. **Continuous polling:** `GET devicePower`, `GET tubePulseCount`, and `GET tubeRate` are queued at the configured interval (`readIntervalMs`, clamped to ≥ 500 ms).
 4. **Activity guard:** `devicePower=0`, repeated telemetry timeouts after live data was seen, or a tube pulse counter that stops advancing raises an amber telemetry alarm, clears pending measurement uploads, and suppresses stale tube readings until the detector reports live data again.
@@ -283,26 +283,35 @@ Retries, back-off, and duplicate suppression are handled inside `DeviceManager`.
 
 ## Project Structure
 
-| Path                                                       | Purpose                                                                                         |
-| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `src/main.cpp`                                             | Arduino entry point: startup sequencing, Wi-Fi orchestration, LED updates, telemetry loop.      |
-| `components/usb_host_vcp`                                  | ESP-IDF component that wraps TinyUSB + vendor CH34x handling so the RadPro enumerates reliably. |
-| `lib/UsbCdcHost`                                           | High-level USB CDC host wrapper used by `DeviceManager`.                                        |
-| `lib/DeviceManager`                                        | Command queue, response parsing, retries/back-off, publish callbacks.                           |
-| `lib/AppSupport/*`                                         | Support modules (AppConfig, ConfigPortal, Mqtt, Led, diagnostics helpers).                      |
-| `docs/assembly.md`                                         | Hardware assembly guide (solder bridges, enclosure, flashing).                                  |
-| `docs/mqtt-home-assistant.md`                              | Detailed MQTT/Home Assistant setup guide.                                                       |
-| `docs/opensensemap.md`, `docs/openradiation.md`, `docs/safecast.md`, `docs/gmcmap.md`, `docs/radmon.md` | Service-specific publishing guides and setup notes.                              |
-| `docs/web-install/`                                        | Browser-based installer (ESP Web Tools) plus staged firmware bundle (`firmware/latest`).        |
-| `tools/copy_firmware.py`                                   | PlatformIO post-build hook that refreshes the `docs/web-install/firmware/latest/` artifacts.    |
-| `platformio.ini`                                           | PlatformIO configuration targeting the ESP32-S3 DevKitC-1 with TinyUSB host support.            |
+| Path                                                                                                    | Purpose                                                                                                                                            |
+| ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/main.cpp`                                                                                          | Arduino entry point: startup sequencing, Wi-Fi orchestration, LED updates, telemetry loop.                                                         |
+| `src/BridgeDiagnostics.*`, `src/UsbRecoveryPolicy.h`                                                    | Bridge-level fault/LED diagnostics and the USB recovery decision policy.                                                                           |
+| `components/usb_host_cdc_acm`, `components/usb_host_vcp`, `components/usb_host_ch34x_vcp`               | Vendored Espressif ESP-IDF USB host components (CDC ACM, virtual COM port, CH34x driver).                                                          |
+| `lib/UsbCdcHost`                                                                                        | High-level USB CDC host wrapper used by `DeviceManager`, split into lifecycle, attach, I/O and firmware-session files.                             |
+| `lib/DeviceManager`                                                                                     | Command queue, response parsing, retries/back-off, publish callbacks.                                                                              |
+| `lib/AppSupport/AppConfig`, `ConfigPortal`                                                              | Persistent settings and the Wi-Fi configuration portal (HTTP handlers, OTA, detector update, USB recovery pages).                                  |
+| `lib/AppSupport/Mqtt`                                                                                   | MQTT transport, Home Assistant discovery, topics, retained publishing.                                                                             |
+| `lib/AppSupport/OpenSenseMap`, `OpenRadiation`, `Safecast`, `GmcMap`, `Radmon`, `Publishing`            | Service publishers, payload/protocol helpers, log redaction, shared HTTP response handling.                                                        |
+| `lib/AppSupport/DeviceHealth`, `DeviceInfo`, `Led`, `Logging`, `Runtime`                                | USB recovery watchdog, device/bridge info pages and `/metrics`, LED patterns, debug and crash logs, stall diagnostics.                             |
+| `lib/AppSupport/Network`, `Http`, `Time`, `FileSystem`, `Ota`, `RadProUpdate`                           | DNS resolver, HTTP header reader, time sync, LittleFS helpers, bridge OTA, guarded Rad Pro detector firmware updates.                              |
+| `data/portal/`                                                                                          | Portal HTML, CSS, plain JavaScript and `locales/en.json` / `locales/de.json`, shipped in the LittleFS image.                                       |
+| `cmake/`                                                                                                | Build-local patches for the pinned Arduino-ESP32 core and ESP-IDF (see [PlatformIO Install](#platformio-install)).                                 |
+| `test/host/`                                                                                            | Host regression tests (C++17, Node.js, Python) with framework shims in `test/host/include/`; run with `python3 tools/run_host_tests.py`.           |
+| `docs/assembly.md`                                                                                      | Hardware assembly guide (solder bridges, enclosure, flashing).                                                                                     |
+| `docs/mqtt-home-assistant.md`                                                                           | Detailed MQTT/Home Assistant setup guide.                                                                                                          |
+| `docs/opensensemap.md`, `docs/openradiation.md`, `docs/safecast.md`, `docs/gmcmap.md`, `docs/radmon.md` | Service-specific publishing guides and setup notes.                                                                                                |
+| `docs/web-install/`                                                                                     | Browser-based installer (ESP Web Tools) plus staged firmware bundle (`firmware/latest`).                                                           |
+| `tools/`                                                                                                | PlatformIO build hooks (`copy_firmware.py`, `create_ota_zip.py`, `auto_uploadfs.py`), the host test runner and the Home Assistant log archive app. |
+| `platformio.ini`                                                                                        | PlatformIO configuration targeting the ESP32-S3 DevKitC-1 with TinyUSB host support.                                                               |
+| `AGENTS.md`                                                                                             | Coding, testing and release rules for contributors and AI coding agents.                                                                           |
 
 ---
 
 ## Roadmap
 
 -   Add configurable reporting thresholds / batching beyond the global interval.
--   OTA firmware update of the connected Rad Pro device (bridge already updates itself OTA via the portal).
+-   Validate the experimental Rad Pro detector firmware update on real hardware for each supported model (see [docs/radpro-detector-update.md](docs/radpro-detector-update.md)).
 -   Investigate additional publisher targets:
     -   **uRADMonitor** – global network with proprietary + DIY kits; includes API protocols for feeding third-party data once a device is registered.
     -   **GammaSense** – Waag/RIVM citizen sensing initiative; API access may require project partnership depending on phase/status.

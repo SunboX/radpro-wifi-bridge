@@ -16,6 +16,7 @@
 #include "GmcMap/GmcMapPayload.h"
 #include "Publishing/HttpPublishResponse.h"
 #include "Runtime/CooperativePump.h"
+#include "Runtime/MillisDeadline.h"
 
 namespace
 {
@@ -50,7 +51,9 @@ void GmcMapPublisher::loop()
 {
     syncHealthState();
     if (paused_)
+    {
         return;
+    }
     publishPending();
 }
 
@@ -70,7 +73,9 @@ void GmcMapPublisher::clearPendingData()
 void GmcMapPublisher::onCommandResult(DeviceManager::CommandType type, const String &value)
 {
     if (paused_)
+    {
         return;
+    }
     switch (type)
     {
     case DeviceManager::CommandType::TubeRate:
@@ -102,11 +107,17 @@ void GmcMapPublisher::onCommandResult(DeviceManager::CommandType type, const Str
 bool GmcMapPublisher::isEnabled() const
 {
     if (!config_.gmcMapEnabled)
+    {
         return false;
+    }
     if (!config_.gmcMapAccountId.length())
+    {
         return false;
+    }
     if (!config_.gmcMapDeviceId.length())
+    {
         return false;
+    }
     return true;
 }
 
@@ -143,7 +154,7 @@ bool GmcMapPublisher::publishPending()
     }
 
     unsigned long now = millis();
-    if (suppressUntilMs_ && now < suppressUntilMs_)
+    if (MillisDeadline::pending(now, suppressUntilMs_))
     {
         syncHealthState();
         return true;
@@ -178,7 +189,7 @@ bool GmcMapPublisher::publishPending()
     }
     else
     {
-        suppressUntilMs_ = millis() + kRetryBackoffMs;
+        suppressUntilMs_ = MillisDeadline::after(millis(), kRetryBackoffMs);
     }
     syncHealthState();
     return true;
@@ -194,7 +205,9 @@ void GmcMapPublisher::syncHealthState()
 void GmcMapPublisher::addRateSample(float cpm, unsigned long now)
 {
     if (!std::isfinite(cpm))
+    {
         return;
+    }
     rateSamples_.push_back({now, cpm});
     rateSampleSum_ += cpm;
     pruneSamples(now);
@@ -207,7 +220,9 @@ void GmcMapPublisher::pruneSamples(unsigned long now)
     {
         unsigned long age = now - rateSamples_.front().timestamp;
         if (age <= kAcpmWindowMs)
+        {
             break;
+        }
         rateSampleSum_ -= rateSamples_.front().cpm;
         rateSamples_.erase(rateSamples_.begin());
         modified = true;
@@ -230,7 +245,9 @@ bool GmcMapPublisher::computeAcpm(float &out)
     {
         // allow zero CPM average but clamp tiny negative values from float drift
         if (rateSampleSum_ < 0.0f)
+        {
             rateSampleSum_ = 0.0f;
+        }
     }
     out = rateSampleSum_ / static_cast<float>(rateSamples_.size());
     return true;
@@ -289,7 +306,9 @@ void GmcMapPublisher::HandlePortalPost(WebServer &server,
 void GmcMapPublisher::SendPortalForm(WiFiPortalService &portal, const String &message)
 {
     if (!portal.manager_.server)
+    {
         return;
+    }
 
     String notice = WiFiPortalService::htmlEscape(message);
     const String deviceHistoryUrl = GmcMapPortalLinks::buildGmcMapDeviceHistoryUrl(
@@ -350,9 +369,13 @@ bool GmcMapPublisher::sendRequest(const String &query)
         case HttpPublishResponse::FailureKind::NoResponse:
             log_.print("GMCMap: no response before ");
             if (client.connected())
+            {
                 log_.println("timeout");
+            }
             else
+            {
                 log_.println("disconnect");
+            }
             health_.noteFailure(millis(), "no response", 0, response.statusLine, response.trace);
             break;
         case HttpPublishResponse::FailureKind::InvalidStatusLine:

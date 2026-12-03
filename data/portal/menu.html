@@ -47,7 +47,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
     <form action="/backup" method="get">
         <button class="btn btn-primary" type="submit" data-i18n="T_MENU_CONFIGURE_BACKUP">Configuration Backup &amp; Restore</button>
     </form>
-    <form action="/restart" method="get">
+    <form action="/restart" method="post">
+        <input type="hidden" name="csrf" value="{{CSRF_TOKEN}}" />
         <button class="btn btn-primary" type="submit" data-i18n="T_MENU_RESTART">Restart WiFi Bridge</button>
     </form>
 </div>

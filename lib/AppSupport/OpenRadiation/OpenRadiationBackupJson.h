@@ -13,6 +13,15 @@
 
 namespace OpenRadiationBackupJson
 {
+/**
+ * Adds the OpenRadiation measurement and account settings to a backup.
+ *
+ * The user password is exported in plain text so a restore is complete;
+ * the backup file must be treated as secret.
+ *
+ * @param doc Backup JSON document; keys are added or overwritten.
+ * @param config Configuration to export.
+ */
 inline void appendMeasurementConfig(JsonDocument &doc, const AppConfig &config)
 {
     doc["openRadiationMeasurementEnvironment"] = config.openRadiationMeasurementEnvironment;
@@ -21,6 +30,17 @@ inline void appendMeasurementConfig(JsonDocument &doc, const AppConfig &config)
     doc["openRadiationUserPassword"] = config.openRadiationUserPassword;
 }
 
+/**
+ * Restores the OpenRadiation measurement and account settings from a backup.
+ *
+ * Only keys present in `root` are applied. An unknown measurement
+ * environment is ignored, the height is clamped to 0-100 m, the user ID is
+ * trimmed, and the password is taken as-is. Does not persist anything; the
+ * caller saves the updated configuration.
+ *
+ * @param root Parsed backup JSON object.
+ * @param config Configuration updated in place.
+ */
 inline void applyMeasurementConfig(JsonVariantConst root, AppConfig &config)
 {
     if (!root["openRadiationMeasurementEnvironment"].isNull())

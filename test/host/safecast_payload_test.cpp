@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 André Fiedler
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <cassert>
 #include <iostream>
 #include <string>
@@ -8,6 +12,7 @@
 
 namespace
 {
+/** A measurement with coordinates, value, unit, and capture time produces the required Safecast JSON fields. */
 void testBuildsMinimalPayload()
 {
     SafecastPayload::Measurement measurement;
@@ -29,8 +34,9 @@ void testBuildsMinimalPayload()
     assert(doc["value"].as<float>() == 42.5f);
     assert(std::string(doc["unit"].as<const char *>()) == "cpm");
     assert(std::string(doc["captured_at"].as<const char *>()) == "2026-04-22T12:00:00Z");
-  }
+}
 
+/** Device ID and height are sent as integers, and the location name and unit are included when set. */
 void testBuildsPayloadWithOptionalFields()
 {
     SafecastPayload::Measurement measurement;
@@ -56,6 +62,7 @@ void testBuildsPayloadWithOptionalFields()
     assert(std::string(doc["unit"].as<const char *>()) == "usv");
 }
 
+/** A unit other than the Safecast unit codes is rejected with BuildError::InvalidUnit. */
 void testRejectsInvalidUnit()
 {
     SafecastPayload::Measurement measurement;
@@ -74,6 +81,7 @@ void testRejectsInvalidUnit()
     assert(error == SafecastPayload::BuildError::InvalidUnit);
 }
 
+/** A measurement without coordinates is rejected with BuildError::MissingLatitude. */
 void testRejectsMissingCoordinates()
 {
     SafecastPayload::Measurement measurement;
@@ -88,6 +96,10 @@ void testRejectsMissingCoordinates()
 }
 } // namespace
 
+/**
+ * Runs the Safecast payload tests.
+ * @return 0 when every test passes; a failed assertion aborts the process.
+ */
 int main()
 {
     testBuildsMinimalPayload();

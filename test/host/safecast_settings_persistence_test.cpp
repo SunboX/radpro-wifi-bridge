@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 André Fiedler
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <cassert>
 #include <iostream>
 #include <string>
@@ -9,6 +13,7 @@
 
 namespace
 {
+/** AppConfigStore saves and reloads every Safecast setting. */
 void testAppConfigStorePersistsSafecastFields()
 {
     AppConfigStore store;
@@ -45,6 +50,7 @@ void testAppConfigStorePersistsSafecastFields()
     assert(loaded.safecastDebug);
 }
 
+/** Backup JSON exports the Safecast settings, and restoring applies every field from the backup. */
 void testBackupJsonRoundTripsSafecastFields()
 {
     AppConfig config;
@@ -96,6 +102,7 @@ void testBackupJsonRoundTripsSafecastFields()
     assert(restored.safecastDebug);
 }
 
+/** Restoring raises an upload interval below 60 s to 60 s and keeps the previous unit when the backup holds an invalid one. */
 void testBackupJsonClampsUploadIntervalAndRejectsInvalidUnit()
 {
     AppConfig restored;
@@ -111,6 +118,10 @@ void testBackupJsonClampsUploadIntervalAndRejectsInvalidUnit()
 }
 } // namespace
 
+/**
+ * Runs the Safecast settings persistence tests.
+ * @return 0 when every test passes; a failed assertion aborts the process.
+ */
 int main()
 {
     testAppConfigStorePersistsSafecastFields();

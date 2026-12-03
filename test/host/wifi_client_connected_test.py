@@ -70,6 +70,17 @@ int main() {
 
 
 def method(text):
+    """Extract WiFiClient::connected() from WiFiClient.cpp.
+
+    Args:
+        text: Original or patched WiFiClient.cpp source.
+
+    Returns:
+        The text from the connected() definition up to WiFiClient::remoteIP.
+
+    Raises:
+        ValueError: If either marker is missing.
+    """
     return text[text.index("uint8_t WiFiClient::connected()"):text.index("IPAddress WiFiClient::remoteIP")]
 
 
@@ -108,16 +119,42 @@ file(WRITE "${{CMAKE_BINARY_DIR}}/selected-sources.txt" "${{patched_sources}}")
         "        // errno is meaningful only when recv() fails.\n        if (res < 0){")
     # The mixed Arduino/ESP-IDF build also compiles a WiFi library via SCons.
     class BuildEnvironment:
-        def PioPlatform(self): return self
-        def get_package_dir(self, package): return str(framework)
-        def subst(self, value): return str(work / "build")
-        def File(self, path): return Path(path)
-        def AddBuildMiddleware(self, callback, pattern): self.callback = callback
+        """Minimal SCons/PlatformIO construction environment for tools/arduino_wifi_client.py."""
+
+        def PioPlatform(self):
+            """Return this object as the PlatformIO platform."""
+            return self
+
+        def get_package_dir(self, package):
+            """Return the framework directory under test for any package name."""
+            return str(framework)
+
+        def subst(self, value):
+            """Expand any construction variable to the temporary build directory."""
+            return str(work / "build")
+
+        def File(self, path):
+            """Return the path itself instead of an SCons file node."""
+            return Path(path)
+
+        def AddBuildMiddleware(self, callback, pattern):
+            """Keep the registered middleware so the test can call it directly; the pattern is ignored."""
+            self.callback = callback
 
     class SourceNode:
-        def __init__(self, path): self.path = path
-        def srcnode(self): return self
-        def get_abspath(self): return str(self.path)
+        """Minimal SCons source node wrapping a file path."""
+
+        def __init__(self, path):
+            """Store the source path."""
+            self.path = path
+
+        def srcnode(self):
+            """Return this node as its own source node."""
+            return self
+
+        def get_abspath(self):
+            """Return the wrapped path as a string."""
+            return str(self.path)
 
     build_env = BuildEnvironment()
     runpy.run_path(str(ROOT / "tools/arduino_wifi_client.py"),

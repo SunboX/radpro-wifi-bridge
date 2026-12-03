@@ -39,6 +39,7 @@ If the API key, user ID, user password, latitude, or longitude is missing, the b
 ## 3. Publishing Behaviour
 
 - The bridge submits dose-rate measurements to `https://submit.openradiation.net/measurements`.
+- The connection is encrypted with TLS, but the bridge does not verify the server certificate (`WiFiClientSecure::setInsecure()`).
 - Each publish includes the configured location metadata, bridge-generated timestamps, software version, report UUID, and the configured OpenRadiation `userId` / `userPwd`.
 - `reportContext` is fixed to `routine` for normal fixed-beacon submissions.
 - The OpenRadiation page in the portal exposes:

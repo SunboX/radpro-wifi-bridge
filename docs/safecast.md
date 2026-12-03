@@ -18,7 +18,7 @@ This guide explains how to connect the RadPro WiFi Bridge to [Safecast](https://
 1. Open the Wi-Fi portal and go to **Safecast konfigurieren**.
 2. Tick **Enable Safecast publishing**.
 3. Enter:
-   - **API Endpoint** - normally `https://api.safecast.org`.
+   - **API Endpoint** - normally `https://api.safecast.org`. HTTPS endpoints are encrypted with TLS, but the bridge does not verify the server certificate (`WiFiClientSecure::setInsecure()`).
    - **API Key** - your Safecast API key from the profile page.
    - **Device ID** - optional numeric Safecast device ID.
    - **Latitude / Longitude** - station coordinates in decimal degrees.

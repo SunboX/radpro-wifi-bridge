@@ -14,6 +14,7 @@
 #include "ConfigPortal/WiFiPortalService.h"
 #include <WebServer.h>
 #include "Led/LedController.h"
+#include "Runtime/MillisDeadline.h"
 
 namespace
 {
@@ -58,15 +59,30 @@ namespace
     constexpr unsigned long kMinPublishGapMs = OpenSenseMapBackoff::kMinPublishGapMs;
     constexpr unsigned long kResponseWaitMs = 60000;
 
+    /**
+     * Reads the last mbedTLS error of a client and logs it if there is one.
+     *
+     * @param log Log sink for the error line.
+     * @param client TLS client whose `lastError()` is queried.
+     * @param context Operation name for the log line, such as "connect";
+     *        must not be null.
+     * @param errText Optional output for the error description (at most 127
+     *        characters); set even when there is no error. May be null.
+     * @return Negative mbedTLS error code, or 0 if there is no error.
+     */
     int logTlsError(Print &log, WiFiClientSecure &client, const char *context, String *errText = nullptr)
     {
         char err[128] = {0};
         int code = OpenSenseMapTls::normalizeMbedTlsErrorCode(
             client.lastError(err, sizeof(err)));
         if (errText)
+        {
             *errText = err;
+        }
         if (code == 0)
+        {
             return 0;
+        }
 
         log.print(F("OpenSenseMap: "));
         log.print(context);
@@ -114,11 +130,17 @@ void OpenSenseMapPublisher::loop()
         cancelResponse_ = false;
     }
     if (paused_)
+    {
         return;
+    }
     if (awaitingResponse_)
+    {
         pollResponse();
+    }
     else
+    {
         publishPending();
+    }
 }
 
 void OpenSenseMapPublisher::setPaused(bool paused)
@@ -149,9 +171,13 @@ void OpenSenseMapPublisher::clearPendingData()
 void OpenSenseMapPublisher::onCommandResult(DeviceManager::CommandType type, const String &value)
 {
     if (paused_)
+    {
         return;
+    }
     if (!value.length())
+    {
         return;
+    }
 
     switch (type)
     {
@@ -181,11 +207,17 @@ void OpenSenseMapPublisher::onCommandResult(DeviceManager::CommandType type, con
 bool OpenSenseMapPublisher::isEnabled() const
 {
     if (!config_.openSenseMapEnabled)
+    {
         return false;
+    }
     if (!config_.openSenseBoxId.length())
+    {
         return false;
+    }
     if (!config_.openSenseApiKey.length())
+    {
         return false;
+    }
     return true;
 }
 
@@ -216,7 +248,7 @@ bool OpenSenseMapPublisher::publishPending()
     }
 
     unsigned long now = millis();
-    if (suppressUntilMs_ && now < suppressUntilMs_)
+    if (MillisDeadline::pending(now, suppressUntilMs_))
     {
         syncHealthState();
         return true;
@@ -255,7 +287,9 @@ bool OpenSenseMapPublisher::publishPending()
     lastAttemptMs_ = now;
     health_.noteAttempt(now);
     if (!sendPayload(payloadDoc_))
+    {
         finishUpload(false);
+    }
     syncHealthState();
     return true;
 }
@@ -281,16 +315,20 @@ void OpenSenseMapPublisher::finishUpload(bool success)
     else
     {
         if (consecutiveFailures_ < 8)
+        {
             ++consecutiveFailures_;
+        }
         const unsigned long backoff = OpenSenseMapBackoff::retryDelayMs(
             consecutiveFailures_, health_.snapshot().lastStatusCode) +
             static_cast<unsigned long>(random(0, 1000));
-        suppressUntilMs_ = millis() + backoff;
+        suppressUntilMs_ = MillisDeadline::after(millis(), backoff);
         log_.print(F("OpenSenseMap: will retry in "));
         log_.print(backoff / 1000);
         log_.println(F("s"));
         if (OpenSenseMapTls::isCtrDrbgInputTooLarge(lastTlsErrorCode_))
+        {
             log_.println(F("OpenSenseMap: TLS CTR_DRBG input-too-large; reboot or check Wi-Fi stability/time sync. This is an ESP32 mbedTLS quirk."));
+        }
     }
     syncHealthState();
 }
@@ -365,7 +403,9 @@ void OpenSenseMapPublisher::HandlePortalPost(WebServer &server,
 void OpenSenseMapPublisher::SendPortalForm(WiFiPortalService &portal, const String &message)
 {
     if (!portal.manager_.server)
+    {
         return;
+    }
 
     String notice = WiFiPortalService::htmlEscape(message);
     const String boxUrl = OpenSenseMapPortalLinks::buildOpenSenseMapBoxUrl(
@@ -399,6 +439,8 @@ bool OpenSenseMapPublisher::sendPayload(const JsonDocument &payload)
 {
     auto &client = client_;
     client.stop();
+    // Arduino-ESP32 WiFiClientSecure takes both timeouts in seconds; see
+    // docs/wifi-recovery.md for the 3 s socket / 5 s handshake limits.
     client.setTimeout(3);
     client.setHandshakeTimeout(5);
     client.setCACert(kOpenSenseMapRootCa);
@@ -439,7 +481,9 @@ bool OpenSenseMapPublisher::sendPayload(const JsonDocument &payload)
 void OpenSenseMapPublisher::pollResponse()
 {
     if (!responseReader_.poll(client_, millis()))
+    {
         return;
+    }
     const auto &response = responseReader_.result();
     const uint32_t elapsed = millis() - responseStartedAt_;
     if (!response.success)
@@ -449,9 +493,13 @@ void OpenSenseMapPublisher::pollResponse()
         case HttpPublishResponse::FailureKind::NoResponse:
             log_.print(F("OpenSenseMap: no response before "));
             if (client_.connected())
+            {
                 log_.println(F("timeout"));
+            }
             else
+            {
                 log_.println(F("disconnect"));
+            }
             health_.noteFailure(millis(), "no response", 0, response.statusLine, response.trace);
             break;
         case HttpPublishResponse::FailureKind::InvalidStatusLine:

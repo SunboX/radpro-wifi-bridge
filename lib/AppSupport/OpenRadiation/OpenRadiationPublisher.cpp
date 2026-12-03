@@ -15,6 +15,7 @@
 #include <cmath>
 #include "Publishing/HttpPublishResponse.h"
 #include "Runtime/CooperativePump.h"
+#include "Runtime/MillisDeadline.h"
 
 namespace
 {
@@ -48,7 +49,9 @@ void OpenRadiationPublisher::updateConfig()
 {
     String configError;
     if (config_.openRadiationEnabled)
+    {
         configError = OpenRadiationPayload::buildRequiredCredentialError(config_);
+    }
 
     if (configError != lastConfigError_)
     {
@@ -105,15 +108,19 @@ void OpenRadiationPublisher::onCommandResult(DeviceManager::CommandType type, co
                 String queuedTimestamp;
                 const DeviceInfoSnapshot info = deviceInfo_.snapshot();
                 if (makeIsoTimestamp(queuedTimestamp))
+                {
                     OpenRadiationMeasurementWindow::replaceMeasurementWindow(
                         measurementWindow_,
                         queuedTimestamp,
                         info.tubePulseCount);
+                }
                 else
+                {
                     OpenRadiationMeasurementWindow::replaceMeasurementWindow(
                         measurementWindow_,
                         String(),
                         String());
+                }
             }
         }
         break;
@@ -126,11 +133,17 @@ void OpenRadiationPublisher::onCommandResult(DeviceManager::CommandType type, co
 bool OpenRadiationPublisher::isEnabled() const
 {
     if (!config_.openRadiationEnabled)
+    {
         return false;
+    }
     if (!resolveApparatusId().length())
+    {
         return false;
+    }
     if (OpenRadiationPayload::buildRequiredCredentialError(config_).length())
+    {
         return false;
+    }
     return true;
 }
 
@@ -167,7 +180,7 @@ bool OpenRadiationPublisher::publishPending()
     }
 
     unsigned long now = millis();
-    if (suppressUntilMs_ && now < suppressUntilMs_)
+    if (MillisDeadline::pending(now, suppressUntilMs_))
     {
         syncHealthState();
         return true;
@@ -195,7 +208,7 @@ bool OpenRadiationPublisher::publishPending()
     if (!makeIsoTimestamp(endTimestamp))
     {
         log_.println("OpenRadiation: waiting for valid system time before publishing.");
-        suppressUntilMs_ = now + 10000;
+        suppressUntilMs_ = MillisDeadline::after(now, 10000);
         syncHealthState();
         return true;
     }
@@ -212,7 +225,7 @@ bool OpenRadiationPublisher::publishPending()
     if (fabsf(config_.openRadiationLatitude) < 0.000001f && fabsf(config_.openRadiationLongitude) < 0.000001f)
     {
         log_.println("OpenRadiation: latitude/longitude not configured; skipping publish.");
-        suppressUntilMs_ = now + kRetryBackoffMs;
+        suppressUntilMs_ = MillisDeadline::after(now, kRetryBackoffMs);
         syncHealthState();
         return true;
     }
@@ -231,7 +244,7 @@ bool OpenRadiationPublisher::publishPending()
     {
         log_.print("OpenRadiation: ");
         log_.println(buildError.length() ? buildError : String("failed to build payload."));
-        suppressUntilMs_ = now + kRetryBackoffMs;
+        suppressUntilMs_ = MillisDeadline::after(now, kRetryBackoffMs);
         syncHealthState();
         return true;
     }
@@ -259,7 +272,7 @@ bool OpenRadiationPublisher::publishPending()
     }
     else
     {
-        suppressUntilMs_ = millis() + kRetryBackoffMs;
+        suppressUntilMs_ = MillisDeadline::after(millis(), kRetryBackoffMs);
     }
     syncHealthState();
     return true;
@@ -355,9 +368,13 @@ bool OpenRadiationPublisher::sendPayload(const String &payload)
         case HttpPublishResponse::FailureKind::NoResponse:
             log_.print("OpenRadiation: no response before ");
             if (client.connected())
+            {
                 log_.println("timeout");
+            }
             else
+            {
                 log_.println("disconnect");
+            }
             health_.noteFailure(millis(), "no response", 0, response.statusLine, response.trace);
             break;
         case HttpPublishResponse::FailureKind::InvalidStatusLine:
@@ -407,7 +424,9 @@ String OpenRadiationPublisher::readResponseBody(WiFiClientSecure &client, unsign
         {
             const int ch = client.read();
             if (ch < 0)
+            {
                 break;
+            }
             if (body.length() < maxBytes)
             {
                 const char text[2] = {static_cast<char>(ch), '\0'};
@@ -416,7 +435,9 @@ String OpenRadiationPublisher::readResponseBody(WiFiClientSecure &client, unsign
         }
 
         if (!client.connected() && client.available() <= 0)
+        {
             break;
+        }
 
         CooperativePump::service();
     }
@@ -437,16 +458,22 @@ bool OpenRadiationPublisher::makeIsoTimestamp(String &out) const
 {
     time_t now = time(nullptr);
     if (now <= 0)
+    {
         return false;
+    }
 
     struct tm tmUtc;
     if (!gmtime_r(&now, &tmUtc))
+    {
         return false;
+    }
 
     char buffer[32];
     size_t written = strftime(buffer, sizeof(buffer), "%Y-%m-%dT%H:%M:%SZ", &tmUtc);
     if (written == 0)
+    {
         return false;
+    }
 
     out = buffer;
     return true;
@@ -457,6 +484,8 @@ String OpenRadiationPublisher::generateUuid()
     uint8_t bytes[16];
     esp_fill_random(bytes, sizeof(bytes));
 
+    // RFC 4122 section 4.4: version 4 in the high nibble of byte 6 and the
+    // 10xx variant bits in byte 8.
     bytes[6] = static_cast<uint8_t>((bytes[6] & 0x0F) | 0x40);
     bytes[8] = static_cast<uint8_t>((bytes[8] & 0x3F) | 0x80);
 

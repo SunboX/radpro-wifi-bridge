@@ -44,13 +44,17 @@ void BridgeDiagnostics::handleLine(const String &line)
 void BridgeDiagnostics::handleRaw(const uint8_t *data, size_t len)
 {
     if (!data || !len)
+    {
         return;
+    }
 
     log_.print("<- Raw: ");
     for (size_t i = 0; i < len; ++i)
     {
         if (i)
+        {
             log_.print(' ');
+        }
         char buf[4];
         snprintf(buf, sizeof(buf), "%02X", data[i]);
         log_.print(buf);
@@ -61,7 +65,9 @@ void BridgeDiagnostics::handleRaw(const uint8_t *data, size_t len)
 void BridgeDiagnostics::setUsbDebugEnabled(bool enabled, bool announce)
 {
     if (usb_debug_enabled_ == enabled)
+    {
         return;
+    }
 
     usb_debug_enabled_ = enabled;
     applyUsbLogLevels(announce);
@@ -78,7 +84,9 @@ void BridgeDiagnostics::applyUsbLogLevels(bool announce)
         esp_log_level_set("usb_host", ESP_LOG_INFO);
         esp_log_level_set("CH34x", ESP_LOG_INFO);
         if (announce)
+        {
             log_.println("USB debug logging ENABLED (cdc_acm_ops/UsbCdcHost/USBH=INFO).");
+        }
     }
     else
     {
@@ -89,7 +97,9 @@ void BridgeDiagnostics::applyUsbLogLevels(bool announce)
         esp_log_level_set("usb_host", ESP_LOG_WARN);
         esp_log_level_set("CH34x", ESP_LOG_WARN);
         if (announce)
+        {
             log_.println("USB debug logging disabled (restored quiet log levels).");
+        }
     }
 }
 

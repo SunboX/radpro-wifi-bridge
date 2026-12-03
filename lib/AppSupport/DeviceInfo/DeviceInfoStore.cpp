@@ -22,12 +22,18 @@ void DeviceInfoStore::setBridgeFirmware(const String &version)
 void DeviceInfoStore::setManufacturerFromModel(const String &model)
 {
     if (!model.length())
+    {
         return;
+    }
     int space = model.indexOf(' ');
     if (space > 0)
+    {
         manufacturer_ = model.substring(0, space);
+    }
     else
+    {
         manufacturer_ = model;
+    }
 }
 
 void DeviceInfoStore::update(DeviceManager::CommandType type, const String &value)
@@ -117,9 +123,13 @@ DeviceInfoSnapshot DeviceInfoStore::snapshot() const
     snap.tubeDoseRate = tubeDoseRate_;
     snap.tubePulseCount = tubePulseCount_;
     if (measurementUpdatedMs_)
+    {
         snap.measurementAgeMs = millis() - measurementUpdatedMs_;
+    }
     else
+    {
         snap.measurementAgeMs = 0;
+    }
     portEXIT_CRITICAL(&mux_);
     return snap;
 }
@@ -141,9 +151,13 @@ String DeviceInfoStore::toJson() const
     doc["tubeDoseRate"] = snap.tubeDoseRate.length() ? snap.tubeDoseRate.c_str() : nullptr;
     doc["tubePulseCount"] = snap.tubePulseCount.length() ? snap.tubePulseCount.c_str() : nullptr;
     if (snap.measurementAgeMs > 0)
+    {
         doc["measurementAgeMs"] = snap.measurementAgeMs;
+    }
     else
+    {
         doc["measurementAgeMs"] = nullptr;
+    }
 
     String json;
     serializeJson(doc, json);

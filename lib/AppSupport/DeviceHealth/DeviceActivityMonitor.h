@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include "DeviceManager.h"
 
+/** Detector activity fault, in decreasing priority. */
 enum class DeviceActivityFault
 {
     None,
@@ -18,12 +19,24 @@ enum class DeviceActivityFault
     TelemetryTimeout
 };
 
+/**
+ * Hardware-independent detector health tracker fed with DeviceManager command
+ * results. Detects a powered-off detector, a tube pulse count that stops
+ * advancing, and telemetry that keeps failing. Elapsed times use unsigned
+ * `now - start` arithmetic and are wraparound-safe.
+ *
+ * Not synchronized. main.cpp feeds it from the DeviceManager result handler
+ * (USB CDC task or Arduino loop task) and evaluates it on the Arduino loop task.
+ */
 class DeviceActivityMonitor
 {
 public:
+    /** Default time without a pulse-count change before StalePulseCount (ms). */
     static constexpr uint32_t kDefaultStalePulseTimeoutMs = 120000;
+    /** Default time since the last telemetry success before TelemetryTimeout (ms). */
     static constexpr uint32_t kDefaultMissingTelemetryTimeoutMs = 15000;
 
+    /** Clears all faults and history, e.g. after a USB disconnect. Keeps the timeouts. */
     void reset()
     {
         powerOff_ = false;
@@ -37,16 +50,40 @@ public:
         lastTelemetrySuccessMs_ = 0;
     }
 
+    /**
+     * @param timeoutMs Time without a pulse-count change that raises
+     *                  StalePulseCount (ms); 0 disables the check.
+     */
     void setStalePulseTimeoutMs(uint32_t timeoutMs)
     {
         stalePulseTimeoutMs_ = timeoutMs;
     }
 
+    /**
+     * @param timeoutMs Minimum time since the last telemetry success before
+     *                  repeated failures raise TelemetryTimeout (ms); 0 disables
+     *                  the check.
+     */
     void setMissingTelemetryTimeoutMs(uint32_t timeoutMs)
     {
         missingTelemetryTimeoutMs_ = timeoutMs;
     }
 
+    /**
+     * Updates the fault state from one command result. Telemetry types are
+     * DevicePower, DeviceBatteryVoltage, TubePulseCount and TubeRate. Two or
+     * more consecutive telemetry failures at least the missing-telemetry
+     * timeout after the last success raise TelemetryTimeout; any telemetry
+     * success clears it. `devicePower` "0" raises PowerOff; "1" clears all
+     * faults and restarts pulse tracking. A changed pulse count clears
+     * StalePulseCount.
+     *
+     * @param type    Result type reported by DeviceManager.
+     * @param value   Reply payload (decimal text); ignored on failure.
+     * @param success True for a parsed reply, false for a failed command.
+     * @param now     Current `millis()` timestamp (ms).
+     * @return Highest-priority active fault after the update.
+     */
     DeviceActivityFault onCommandResult(DeviceManager::CommandType type,
                                         const String &value,
                                         bool success,
@@ -97,7 +134,9 @@ public:
         {
             unsigned long pulseCount = 0;
             if (!parseUnsignedLong(value, pulseCount))
+            {
                 return evaluate(now);
+            }
 
             if (!havePulseCount_ || pulseCount != lastPulseCount_)
             {
@@ -115,6 +154,13 @@ public:
         return fault();
     }
 
+    /**
+     * Raises StalePulseCount when the pulse count has not changed for the stale
+     * timeout while the detector is powered.
+     *
+     * @param now Current `millis()` timestamp (ms).
+     * @return Highest-priority active fault.
+     */
     DeviceActivityFault evaluate(unsigned long now)
     {
         if (!powerOff_ && havePulseCount_ && stalePulseTimeoutMs_ > 0 &&
@@ -125,26 +171,46 @@ public:
         return fault();
     }
 
+    /**
+     * @return Highest-priority active fault: PowerOff, StalePulseCount,
+     *         TelemetryTimeout, or None.
+     */
     DeviceActivityFault fault() const
     {
         if (powerOff_)
+        {
             return DeviceActivityFault::PowerOff;
+        }
         if (stalePulseCount_)
+        {
             return DeviceActivityFault::StalePulseCount;
+        }
         if (telemetryTimeout_)
+        {
             return DeviceActivityFault::TelemetryTimeout;
+        }
         return DeviceActivityFault::None;
     }
 
+    /**
+     * @return True while any activity fault is active.
+     */
     bool hasFault() const
     {
         return fault() != DeviceActivityFault::None;
     }
 
+    /**
+     * @param type Result type about to be stored and published.
+     * @return True when a fault is active and @p type is a measurement
+     *         (TubePulseCount, TubeRate, TubeDoseRate) that must not be published.
+     */
     bool shouldSuppressTelemetry(DeviceManager::CommandType type) const
     {
         if (!hasFault())
+        {
             return false;
+        }
 
         switch (type)
         {
@@ -158,6 +224,10 @@ public:
     }
 
 private:
+    /**
+     * @param type Result type.
+     * @return True for the periodically polled telemetry types.
+     */
     static bool isTelemetryCommand(DeviceManager::CommandType type)
     {
         switch (type)
@@ -172,14 +242,25 @@ private:
         }
     }
 
+    /**
+     * Parses a base-10 unsigned integer that must span the whole string.
+     *
+     * @param value Text to parse.
+     * @param out   Receives the parsed value on success; unchanged on failure.
+     * @return False for an empty string or trailing non-digit characters.
+     */
     static bool parseUnsignedLong(const String &value, unsigned long &out)
     {
         if (!value.length())
+        {
             return false;
+        }
         char *end = nullptr;
         unsigned long parsed = std::strtoul(value.c_str(), &end, 10);
         if (!end || *end != '\0')
+        {
             return false;
+        }
         out = parsed;
         return true;
     }

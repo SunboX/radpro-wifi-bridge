@@ -7,6 +7,7 @@
 
 #include "OpenSenseMap/OpenSenseMapBackoff.h"
 
+/** A fresh reading keeps a suppression deadline that is still in the future. */
 static void testActiveBackoffIsPreservedByFreshReadings()
 {
     const unsigned long now = 12'000;
@@ -18,6 +19,7 @@ static void testActiveBackoffIsPreservedByFreshReadings()
     assert(preserved == suppressUntil);
 }
 
+/** A fresh reading clears a suppression deadline that has passed. */
 static void testExpiredBackoffIsClearedByFreshReadings()
 {
     const unsigned long now = 90'000;
@@ -29,6 +31,7 @@ static void testExpiredBackoffIsClearedByFreshReadings()
     assert(cleared == 0);
 }
 
+/** A fresh reading leaves an unset (0) suppression deadline unset. */
 static void testMissingBackoffStaysCleared()
 {
     const unsigned long now = 12'000;
@@ -39,6 +42,11 @@ static void testMissingBackoffStaysCleared()
     assert(cleared == 0);
 }
 
+/**
+ * Verifies the openSenseMap minimum publish gap, the doubling retry delay capped at 60 s, the 60 s delay
+ * after HTTP 429, and suppression handling for fresh readings, then runs the named tests.
+ * @return 0 when every test passes; a failed assertion aborts the process.
+ */
 int main()
 {
     assert(OpenSenseMapBackoff::kMinPublishGapMs == 15000);

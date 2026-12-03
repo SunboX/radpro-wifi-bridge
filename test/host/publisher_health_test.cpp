@@ -10,6 +10,7 @@
 
 namespace
 {
+/** A failed attempt updates the counters and timestamps and keeps the error text and raw response trace. */
 void testFailureTrackingCapturesErrorAndTrace()
 {
     PublisherHealth health;
@@ -35,6 +36,7 @@ void testFailureTrackingCapturesErrorAndTrace()
     assert(std::string(snapshot.lastResponseTrace.c_str()) == "raw trace");
 }
 
+/** A success resets the consecutive failure count, records the status code and line, and clears the last error. */
 void testSuccessResetsConsecutiveFailures()
 {
     PublisherHealth health;
@@ -54,6 +56,7 @@ void testSuccessResetsConsecutiveFailures()
     assert(std::string(snapshot.lastError.c_str()).empty());
 }
 
+/** The last report UUID survives later successes and failures. */
 void testTracksLastReportUuidSeparatelyFromSuccessCounters()
 {
     PublisherHealth health;
@@ -70,6 +73,10 @@ void testTracksLastReportUuidSeparatelyFromSuccessCounters()
 }
 } // namespace
 
+/**
+ * Runs the publisher health tests.
+ * @return 0 when every test passes; a failed assertion aborts the process.
+ */
 int main()
 {
     testFailureTrackingCapturesErrorAndTrace();

@@ -47,7 +47,9 @@ bool AppConfigStore::load(AppConfig &cfg)
     if (cfg.usbRecoveryTimeoutSeconds != 0 &&
         (cfg.usbRecoveryTimeoutSeconds < kMinUsbRecoveryTimeoutSeconds ||
          cfg.usbRecoveryTimeoutSeconds > kMaxUsbRecoveryTimeoutSeconds))
+    {
         cfg.usbRecoveryTimeoutSeconds = kDefaultUsbRecoveryTimeoutSeconds;
+    }
 
     cfg.openSenseMapEnabled = prefs_.getBool("osemEnabled", cfg.openSenseMapEnabled);
     cfg.openSenseBoxId = prefs_.getString("osemBoxId", cfg.openSenseBoxId);
@@ -109,13 +111,21 @@ bool AppConfigStore::load(AppConfig &cfg)
     prefs_.end();
 
     if (cfg.readIntervalMs < kMinReadIntervalMs)
+    {
         cfg.readIntervalMs = kMinReadIntervalMs;
+    }
     if (!cfg.safecastApiBaseUrl.length())
+    {
         cfg.safecastApiBaseUrl = "https://api.safecast.org";
+    }
     if (!cfg.safecastUnit.length())
+    {
         cfg.safecastUnit = "cpm";
+    }
     if (cfg.safecastUploadIntervalSeconds < kMinSafecastUploadIntervalSeconds)
+    {
         cfg.safecastUploadIntervalSeconds = kDefaultSafecastUploadIntervalSeconds;
+    }
 
     return true;
 }
@@ -186,7 +196,9 @@ void AppConfigStore::requestSave()
 bool AppConfigStore::consumeSaveRequest()
 {
     if (!saveRequested_)
+    {
         return false;
+    }
     saveRequested_ = false;
     return true;
 }

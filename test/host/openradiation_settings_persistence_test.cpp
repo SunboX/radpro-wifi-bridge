@@ -13,6 +13,7 @@
 
 namespace
 {
+/** AppConfigStore saves and reloads the OpenRadiation measurement environment, height, user ID, and user password. */
 void testAppConfigStorePersistsNewMeasurementFields()
 {
     AppConfigStore store;
@@ -31,6 +32,7 @@ void testAppConfigStorePersistsNewMeasurementFields()
     assert(std::string(loaded.openRadiationUserPassword.c_str()) == "top-secret-password");
 }
 
+/** Backup JSON exports the measurement fields, and restoring clamps a negative height to 0 m. */
 void testBackupJsonRoundTripsNewMeasurementFields()
 {
     AppConfig config;
@@ -60,6 +62,7 @@ void testBackupJsonRoundTripsNewMeasurementFields()
     assert(std::string(updated.openRadiationUserPassword.c_str()) == "restored-secret");
 }
 
+/** Restoring an unknown or empty measurement environment keeps the previous value. */
 void testBackupJsonRejectsInvalidEnvironmentAndKeepsPreviousValue()
 {
     AppConfig updated;
@@ -79,6 +82,10 @@ void testBackupJsonRejectsInvalidEnvironmentAndKeepsPreviousValue()
 }
 } // namespace
 
+/**
+ * Runs the OpenRadiation settings persistence tests.
+ * @return 0 when every test passes; a failed assertion aborts the process.
+ */
 int main()
 {
     testAppConfigStorePersistsNewMeasurementFields();

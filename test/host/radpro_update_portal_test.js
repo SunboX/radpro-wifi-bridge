@@ -1,20 +1,48 @@
 // SPDX-FileCopyrightText: 2026 André Fiedler
+//
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const vm = require('node:vm')
 const source = fs.readFileSync(path.join(__dirname, '../../data/portal/js/radpro-update.js'), 'utf8')
+/**
+ * Waits for pending promise callbacks and one macrotask turn.
+ * @returns {Promise<void>} Resolves on the next setImmediate() tick.
+ */
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
+/**
+ * Runs data/portal/js/radpro-update.js against fake DOM elements and a fake fetch, and verifies the Rad Pro
+ * firmware update flow: a wrong file name never starts an upload, a valid file is sent as begin/chunk/start
+ * posts with the CSRF token and base64 data, busy and recovery states disable or keep the right controls,
+ * an unsupported detector hides the installation section unless recovery is active, and a failed status
+ * poll shows the error.
+ * @returns {Promise<void>} Resolves when all checks pass; rejects with the first assertion failure.
+ */
 async function main() {
     const ids = ['csrfToken', 'updateLocale', 'updateFile', 'updateConfirm', 'updateStart', 'updateCancel',
         'updateRetry', 'updateDownload', 'updateModel', 'updateFirmware', 'updateSupport', 'updateProgress', 'updateStatus', 'updateError',
         'updateInstallation', 'updateScope']
     const elements = Object.fromEntries(ids.map(id => [id, {
         value: '', files: [], checked: false, events: {}, children: [],
+        /**
+         * Records an event handler so the test can invoke it directly.
+         * @param {string} name Event type.
+         * @param {Function} fn Handler.
+         */
         addEventListener(name, fn) { this.events[name] = fn },
-        appendChild(child) { this.children.push(child); if (!this.value) this.value = child.value }
+        /**
+         * Appends a child option and selects it when no value is set yet, like a <select>.
+         * @param {{value: string}} child Option element.
+         */
+        appendChild(child) {
+            this.children.push(child)
+            if (!this.value) {
+                this.value = child.value
+            }
+        }
     }]))
     elements.csrfToken.value = 'csrf-test-token'
     const image = { locale: 'en', size: 4, filename: 'radpro-bosean-fs600-en-3.1.1.bin', url: 'https://gissio.github.io/firmware.bin' }
@@ -28,9 +56,18 @@ async function main() {
         portalTranslate: key => 'translated:' + key, URLSearchParams, Uint8Array,
         btoa: value => Buffer.from(value, 'binary').toString('base64'),
         setInterval: fn => { poll = fn },
+        /**
+         * Fake fetch: GET returns the current `state` (or rejects with 'Offline' when `failStatus` is set),
+         * POST records the URL and form fields in `posts` and reports success.
+         * @param {string} url Request URL.
+         * @param {{method?: string, body?: URLSearchParams}} [options={}] Request options.
+         * @returns {Promise<{ok: boolean, json: Function}>} Fake response.
+         */
         fetch: async (url, options = {}) => {
             if (!options.method) {
-                if (failStatus) throw new Error('Offline')
+                if (failStatus) {
+                    throw new Error('Offline')
+                }
                 return { ok: true, json: async () => state }
             }
             posts.push({ url, fields: Object.fromEntries(options.body.entries()) })

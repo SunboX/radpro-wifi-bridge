@@ -137,12 +137,24 @@ static LedMode lastLoggedMode = LedMode::Booting;
 static DeviceActivityMonitor deviceActivityMonitor;
 static UsbRecoveryWatchdog usbRecoveryWatchdog;
 using StallStage = StallRecorder::Stage;
+// ASCII "USBW". RTC_NOINIT memory survives ESP.restart(), so setup() can tell a
+// USB recovery watchdog restart apart from other software resets.
 static constexpr uint32_t kUsbRecoveryResetMarker = 0x55534257;
 RTC_NOINIT_ATTR static uint32_t usbRecoveryResetMarker;
 
 // =========================
 // Arduino setup / loop
 // =========================
+/**
+ * Arduino setup, called once on the ESP-IDF main task by app_main(). Mounts
+ * LittleFS, logs partition and reset information, loads the configuration from
+ * Preferences (NVS namespace "radprocfg"; read only, defaults kept on failure),
+ * wires the DeviceManager, portal, OTA and MQTT callbacks, and connects Wi-Fi.
+ *
+ * Blocks while WiFiPortalService::connect() tries the stored network and, if
+ * that fails, while the configuration portal runs; the wait is bounded by the
+ * portal's own timeouts.
+ */
 void setup()
 {
     // Bring up both Serial endpoints to be safe
@@ -205,7 +217,9 @@ void setup()
     DBG.print("ESP reset reason: ");
     DBG.println(static_cast<int>(resetReason));
     if (resetReason == ESP_RST_SW && usbRecoveryResetMarker == kUsbRecoveryResetMarker)
+    {
         DBG.println("Previous restart: USB recovery watchdog (detector stopped responding).");
+    }
     usbRecoveryResetMarker = 0;
     if (resetReason == ESP_RST_BROWNOUT)
     {
@@ -222,9 +236,13 @@ void setup()
 
     diagnostics.initialize();
     if (BridgeDnsResolver::begin(serviceDuringDnsWait))
+    {
         DBG.println("Thread-safe DNS resolver active (15000 ms caller deadline).");
+    }
     else
+    {
         DBG.println("DNS resolver unavailable: worker allocation failed.");
+    }
     CooperativePump::setCallback(serviceCooperativeTasksDuringNetworkWait);
 
     // Record start time for non-blocking startup delay
@@ -233,6 +251,13 @@ void setup()
     device_manager.setLineHandler([&](const String &line) { diagnostics.handleLine(line); });
     device_manager.setRawHandler([&](const uint8_t *data, size_t len) { diagnostics.handleRaw(data, len); });
     usb.setDebugSink(&DBG);
+    /*
+     * Command result handler: (type, value, success). DeviceManager calls it
+     * with its state mutex held, from the USB CDC callback task for parsed
+     * replies and from the Arduino loop task for timeouts and errors. `value`
+     * is the parsed reply payload (empty on failure). Updates fault/LED state,
+     * the USB recovery watchdog, DeviceInfoStore and all publishers.
+     */
     device_manager.setCommandResultHandler([&](DeviceManager::CommandType type, const String &value, bool success) {
         bool transient = (type == DeviceManager::CommandType::TubePulseCount ||
                           type == DeviceManager::CommandType::TubeRate ||
@@ -260,9 +285,13 @@ void setup()
                 }
                 ledController.triggerPulse(LedPulse::MqttFailure, 250);
                 if (type == DeviceManager::CommandType::DeviceId)
+                {
                     ledController.activateFault(FaultCode::DeviceIdTimeout);
+                }
                 else
+                {
                     ledController.activateFault(FaultCode::CommandTimeout);
+                }
             }
             updateDeviceErrorState();
             return;
@@ -276,7 +305,9 @@ void setup()
         {
             StallRecorder::receivedTelemetry();
             if (appConfig.usbRecoveryTimeoutSeconds && usbRecoveryWatchdog.recordResponse(millis()))
+            {
                 DBG.println("USB recovery watchdog armed after detector telemetry response.");
+            }
         }
         commandError = false;
         DeviceActivityFault previousActivityFault = deviceActivityMonitor.fault();
@@ -301,17 +332,25 @@ void setup()
         {
             float sens = value.toFloat();
             if (sens > 0.0f)
+            {
                 ledController.clearFault(FaultCode::MissingSensitivity);
+            }
             else
+            {
                 ledController.activateFault(FaultCode::MissingSensitivity);
+            }
         }
 
         if (type == DeviceManager::CommandType::TubeDoseRate)
         {
             if (!device_manager.hasSensitivity())
+            {
                 ledController.activateFault(FaultCode::MissingSensitivity);
+            }
             else
+            {
                 ledController.clearFault(FaultCode::MissingSensitivity);
+            }
         }
 
         ledController.clearFault(FaultCode::CommandTimeout);
@@ -344,6 +383,8 @@ void setup()
     portalService.setSafecastPublisher(safecastPublisher);
     openRadiationPublisher.begin();
     safecastPublisher.begin();
+    // Runs on the Arduino loop task when the portal accepts a bridge OTA upload:
+    // stops detector polling and pauses all publishers until the reboot.
     portalService.setOtaStartCallback([&]()
     {
         StallRecorder::setPolling(false, appConfig.readIntervalMs, WiFi.status() == WL_CONNECTED);
@@ -352,6 +393,7 @@ void setup()
     });
     timeSync.loop(WiFi.status() == WL_CONNECTED);
     peripheralStarter.startIfNeeded(WiFi.status() == WL_CONNECTED, timeSync.synced(), kSupportedUsbVidPid);
+    // Called by MqttPublisher after each publish attempt (success = broker accepted it).
     mqttPublisher.setPublishCallback([&](bool success)
                                      {
         if (success)
@@ -391,9 +433,18 @@ void setup()
     }
     ledController.update();
     if (!StallRecorder::begin(usb, device_manager, BridgePanicRecorder::currentBootId()))
+    {
         DBG.println("Stall capture task could not start.");
+    }
 }
 
+/**
+ * Arduino loop, called repeatedly on the ESP-IDF main task. Services the Rad Pro
+ * updater, time sync, USB start-up, detector polling, the portal and all
+ * publishers, then evaluates USB disconnect recovery and the USB recovery
+ * watchdog. May call ESP.restart() (after a 100 ms log flush delay) when the
+ * watchdog decides the detector stopped responding. Ends with a 5 ms delay.
+ */
 void loop()
 {
     StallRecorder::enter(StallStage::Update);
@@ -403,7 +454,9 @@ void loop()
     StallRecorder::setPolling(isRunning && !updateInProgress && !detectorUpdating,
                               appConfig.readIntervalMs, wifiConnected);
     if (updateInProgress || detectorUpdating)
+    {
         usbRecoveryWatchdog.reset();
+    }
     StallRecorder::enter(StallStage::TimeSync);
     timeSync.loop(wifiConnected);
     StallRecorder::enter(StallStage::UsbStart);
@@ -468,6 +521,7 @@ void loop()
             commandError = false;
             updateDeviceErrorState();
             deviceInfoStore.clearLiveData();
+            mqttPublisher.detectorDetached();
             openSenseMapPublisher.clearPendingData();
             gmcMapPublisher.clearPendingData();
             radmonPublisher.clearPendingData();
@@ -526,7 +580,9 @@ void loop()
     const auto recovery = usbRecoveryWatchdog.check(millis(), recoveryTimeoutMs,
                                                     updateInProgress || detectorUpdating, observationReadyAt, usbConnected);
     if (recovery == UsbRecoveryWatchdog::Action::WaitForTelemetry)
+    {
         DBG.println("USB recovery watchdog: detector just enumerated, waiting for a telemetry reply.");
+    }
     if (recovery == UsbRecoveryWatchdog::Action::RetryPoll)
     {
         DBG.println("USB recovery watchdog: polling was stalled, retrying the detector before restarting.");
@@ -554,6 +610,17 @@ void loop()
 // =========================
 // Startup state machine
 // =========================
+/**
+ * Startup state machine, called from loop() on the Arduino loop task while the
+ * bridge is not running. Waits until PeripheralStarter has started USB, then
+ * until `startupDelayMs` has elapsed (wraparound-safe) or a serial command
+ * triggers an early start. Handles the serial console commands `delay <ms>`,
+ * `raw on|off|toggle` and `usb debug on|off|toggle`; none of them is persisted.
+ * Starts DeviceManager polling once running.
+ *
+ * Blocking: `Stream::readStringUntil()` waits up to the Stream timeout
+ * (Arduino default 1000 ms) for the line terminator once a byte is available.
+ */
 static void handleStartupLogic()
 {
     if (!peripheralStarter.started())
@@ -563,7 +630,9 @@ static void handleStartupLogic()
     }
 
     if (!isRunning)
+    {
         ledController.setMode(LedMode::WaitingForStart);
+    }
 
     // 1) Timer elapsed?
     if (millis() - startupStartTime >= startupDelayMs)
@@ -649,6 +718,12 @@ static void handleStartupLogic()
 // =========================
 // Main application tasks
 // =========================
+/**
+ * Requests detector statistics once per configured read interval (clamped to
+ * kMinReadIntervalMs) and scales the stale pulse-count timeout to three read
+ * intervals when that exceeds the default. Called from serviceDetector() on the
+ * Arduino loop task while the bridge is running. Non-blocking.
+ */
 static void runMainLogic()
 {
     // Poll rad-pro statistics according to configured interval
@@ -656,10 +731,15 @@ static void runMainLogic()
     unsigned long now = millis();
     uint32_t interval = appConfig.readIntervalMs;
     if (interval < kMinReadIntervalMs)
+    {
         interval = kMinReadIntervalMs;
+    }
     uint32_t stalePulseTimeoutMs = DeviceActivityMonitor::kDefaultStalePulseTimeoutMs;
+    // Guard the multiplication against uint32_t overflow for huge intervals.
     if (interval <= UINT32_MAX / 3 && interval * 3 > stalePulseTimeoutMs)
+    {
         stalePulseTimeoutMs = interval * 3;
+    }
     deviceActivityMonitor.setStalePulseTimeoutMs(stalePulseTimeoutMs);
     if (now - lastStatsRequest >= interval)
     {
@@ -669,10 +749,19 @@ static void runMainLogic()
     }
 }
 
+/**
+ * Services the detector link: USB receive-stall recovery, periodic polling and
+ * the DeviceManager command queue. Does nothing while a bridge OTA or a Rad Pro
+ * firmware update owns USB, or before USB has been started. Runs on the Arduino
+ * loop task, also re-entered from serviceDuringDnsWait() and the cooperative
+ * network-wait callback. Non-blocking.
+ */
 static void serviceDetector()
 {
     if (updateInProgress || radProUpdater.ownsUsb() || !peripheralStarter.started())
+    {
         return;
+    }
     usb.serviceReceiveRecovery(deviceReady);
     if (isRunning)
     {
@@ -684,6 +773,11 @@ static void serviceDetector()
     device_manager.loop();
 }
 
+/**
+ * BridgeDnsResolver wait callback: keeps the detector and the MQTT connection
+ * serviced while the application task waits for a DNS reply (up to the
+ * resolver's 15000 ms caller deadline). Must not start another DNS lookup.
+ */
 static void serviceDuringDnsWait()
 {
     // This callback runs on the application task. Neither operation starts a lookup.
@@ -692,6 +786,11 @@ static void serviceDuringDnsWait()
     mqttPublisher.serviceConnection();
 }
 
+/**
+ * CooperativePump callback for blocking network waits (HTTP publishers, MQTT):
+ * keeps Wi-Fi, the portal web server, the detector, MQTT and the LED serviced.
+ * Runs on the waiting application task and blocks about 10 ms per call.
+ */
 static void serviceCooperativeTasksDuringNetworkWait()
 {
     {
@@ -709,11 +808,20 @@ static void serviceCooperativeTasksDuringNetworkWait()
     yield();
 }
 
+/**
+ * Recomputes `deviceError` from the last command result and the activity
+ * monitor fault. Called from the command result handler and loop().
+ */
 static void updateDeviceErrorState()
 {
     deviceError = commandError || deviceActivityMonitor.hasFault();
 }
 
+/**
+ * Drops queued measurements in the OpenSenseMap, GMCMap, Radmon and
+ * OpenRadiation publishers so stale readings are never uploaded. Safecast is
+ * cleared separately by the callers that need it.
+ */
 static void clearPendingMeasurementPublishers()
 {
     openSenseMapPublisher.clearPendingData();
@@ -722,10 +830,19 @@ static void clearPendingMeasurementPublishers()
     openRadiationPublisher.clearPendingData();
 }
 
+/**
+ * Logs a change of the detector activity fault. Entering a fault also clears
+ * the stored measurements and pending publisher data.
+ *
+ * @param previousFault Fault reported before the triggering event.
+ * @param currentFault  Fault reported after it; equal values do nothing.
+ */
 static void handleDeviceActivityTransition(DeviceActivityFault previousFault, DeviceActivityFault currentFault)
 {
     if (previousFault == currentFault)
+    {
         return;
+    }
 
     if (currentFault == DeviceActivityFault::None)
     {
@@ -739,6 +856,10 @@ static void handleDeviceActivityTransition(DeviceActivityFault previousFault, De
     clearPendingMeasurementPublishers();
 }
 
+/**
+ * @param fault Activity fault to describe.
+ * @return Static, human-readable description for log lines; never null.
+ */
 static const char *deviceActivityFaultName(DeviceActivityFault fault)
 {
     switch (fault)
@@ -755,6 +876,10 @@ static const char *deviceActivityFaultName(DeviceActivityFault fault)
     return "unknown";
 }
 
+/**
+ * @param mode LED mode to name.
+ * @return Static enumerator name for log lines; never null.
+ */
 static const char *ledModeName(LedMode mode)
 {
     switch (mode)

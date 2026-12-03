@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "PeripheralStarter.h"
+#include "Runtime/MillisDeadline.h"
 
 PeripheralStarter::PeripheralStarter(DeviceManager &deviceManager,
                                      UsbCdcHost &usbHost,
@@ -30,12 +31,16 @@ PeripheralStarter::PeripheralStarter(DeviceManager &deviceManager,
 void PeripheralStarter::startIfNeeded(bool wifiConnected, bool timeSynced, const std::vector<std::pair<uint16_t, uint16_t>> &vidPidAllowlist)
 {
     if (started_ || !wifiConnected || !timeSynced)
+    {
         return;
+    }
 
     const unsigned long now = millis();
     // Back off between USB host retries to avoid log spam.
-    if (nextUsbRetryAtMs_ != 0 && now < nextUsbRetryAtMs_)
+    if (MillisDeadline::pending(now, nextUsbRetryAtMs_))
+    {
         return;
+    }
 
     lastUsbRetryMs_ = now;
 
@@ -46,7 +51,7 @@ void PeripheralStarter::startIfNeeded(bool wifiConnected, bool timeSynced, const
     {
         esp_err_t err = usbHost_.lastError();
         const unsigned long backoffMs = (err == ESP_ERR_NOT_FOUND) ? 10000UL : 3000UL;
-        nextUsbRetryAtMs_ = now + backoffMs;
+        nextUsbRetryAtMs_ = MillisDeadline::after(now, backoffMs);
         const bool logNeeded = (err != lastUsbErr_);
         lastUsbErr_ = err;
 

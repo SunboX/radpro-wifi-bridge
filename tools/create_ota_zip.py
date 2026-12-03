@@ -19,6 +19,15 @@ _zip_written = False
 
 
 def _collect_manifest_parts(manifest):
+    """List the binaries referenced by an ESP Web Tools manifest, without duplicates.
+
+    Args:
+        manifest: Parsed ``manifest.json`` dictionary with a ``builds[].parts[].path`` structure.
+
+    Returns:
+        List of ``(absolute_path, manifest_relative_path)`` tuples in manifest order. Paths are
+        resolved relative to ``docs/web-install``.
+    """
     parts = []
     seen = set()
     builds = manifest.get('builds', [])
@@ -34,6 +43,20 @@ def _collect_manifest_parts(manifest):
 
 
 def create_ota_zip(source, target, env):
+    """Write ``docs/web-install/firmware/firmware_<version>.zip`` for the portal's manual OTA upload.
+
+    Registered on both the firmware and the filesystem image. The ZIP is written once per
+    PlatformIO run, as soon as every part listed in the manifest exists; earlier calls only
+    report which binaries are still missing. Each part is stored under its manifest path.
+
+    Args:
+        source: SCons source nodes of the triggering target (unused).
+        target: SCons target nodes of the triggering target (unused).
+        env: PlatformIO SCons construction environment (unused; module globals hold the paths).
+
+    Returns:
+        None.
+    """
     global _zip_written
     if _zip_written:
         return

@@ -22,12 +22,20 @@ struct LatestMeasurementViewModel
     String errorMessage;
 };
 
+/**
+ * Escapes text for HTML element content and quoted attribute values.
+ *
+ * @param value Raw text.
+ * @return Copy with `& < > " '` replaced by entities.
+ */
 inline String escapeHtml(const String &value)
 {
     String out;
     const char *raw = value.c_str();
     if (!raw)
+    {
         return out;
+    }
 
     for (size_t i = 0; raw[i] != '\0'; ++i)
     {
@@ -60,6 +68,16 @@ inline String escapeHtml(const String &value)
     return out;
 }
 
+/**
+ * Builds the portal section with the map and latest-measurement links.
+ *
+ * Shows a hint instead of a link when a target is not available yet.
+ *
+ * @param mapUrl Public map URL, or empty; escaped.
+ * @param latestPath Local path of the latest-measurement page, or empty;
+ *        escaped.
+ * @return HTML fragment.
+ */
 inline String buildLinksSection(const String &mapUrl, const String &latestPath)
 {
     String html;
@@ -91,6 +109,13 @@ inline String buildLinksSection(const String &mapUrl, const String &latestPath)
     return html;
 }
 
+/**
+ * Builds the `<option>` list for the measurement environment select.
+ *
+ * @param selectedValue Value to mark as selected; no option is selected if it
+ *        matches none.
+ * @return HTML fragment with one option per supported environment.
+ */
 inline String buildMeasurementEnvironmentOptions(const String &selectedValue)
 {
     struct Option
@@ -114,7 +139,9 @@ inline String buildMeasurementEnvironmentOptions(const String &selectedValue)
         html += option.value;
         html += "'";
         if (std::strcmp(selectedValue.c_str(), option.value) == 0)
+        {
             html += " selected";
+        }
         html += ">";
         html += option.label;
         html += "</option>";
@@ -122,6 +149,15 @@ inline String buildMeasurementEnvironmentOptions(const String &selectedValue)
     return html;
 }
 
+/**
+ * Renders the standalone "latest OpenRadiation measurement" page.
+ *
+ * Shows only the error and a back button when `model.errorMessage` is set.
+ * All model strings are HTML-escaped.
+ *
+ * @param model Measurement details or error to display.
+ * @return Complete HTML document.
+ */
 inline String buildLatestMeasurementPage(const LatestMeasurementViewModel &model)
 {
     String html;

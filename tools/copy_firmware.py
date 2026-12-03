@@ -21,9 +21,17 @@ Import("env")  # Provided by PlatformIO
 
 
 def _copy_with_log(src: Path, dest: Path) -> None:
-    """
-    Copy a file while emitting a short status line so the PlatformIO
-    output shows which artifacts were refreshed.
+    """Copy a file while emitting a short status line.
+
+    The PlatformIO output then shows which artifacts were refreshed. Parent directories of
+    ``dest`` are created as needed and file metadata is preserved.
+
+    Args:
+        src: Existing source file.
+        dest: Destination file; overwritten if it exists.
+
+    Returns:
+        None.
     """
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, dest)
@@ -31,9 +39,19 @@ def _copy_with_log(src: Path, dest: Path) -> None:
 
 
 def copy_firmware_bundle(source, target, env) -> None:
-    """
-    Post-action callback invoked by PlatformIO after the main firmware
-    image is produced.
+    """Copy bootloader, partition table and application image into the web installer bundle.
+
+    Post-action callback invoked by PlatformIO after the main firmware image is produced. The
+    files land in ``docs/web-install/firmware/latest/``; missing artifacts are reported as
+    warnings instead of failing the build.
+
+    Args:
+        source: SCons source nodes of the firmware target (unused).
+        target: SCons target nodes of the firmware target (unused).
+        env: PlatformIO SCons construction environment.
+
+    Returns:
+        None.
     """
     project_dir = Path(env["PROJECT_DIR"])
     build_dir = Path(env.subst("$BUILD_DIR"))
@@ -67,6 +85,21 @@ env.AddPostAction("$BUILD_DIR/${PROGNAME}.bin", copy_firmware_bundle)
 
 
 def copy_filesystem_bundle(source, target, env) -> None:
+    """Copy ``littlefs.bin`` into the web installer bundle after it was built.
+
+    Skips the copy with a warning when the image or the filesystem partition is missing.
+
+    Args:
+        source: SCons source nodes of the filesystem target (unused).
+        target: SCons target nodes of the filesystem target (unused).
+        env: PlatformIO SCons construction environment.
+
+    Returns:
+        None.
+
+    Raises:
+        RuntimeError: If the image is larger than the filesystem partition (sizes in bytes).
+    """
     project_dir = Path(env["PROJECT_DIR"])
     build_dir = Path(env.subst("$BUILD_DIR"))
     dest_dir = project_dir / "docs" / "web-install" / "firmware" / "latest"

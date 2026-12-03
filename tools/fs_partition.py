@@ -13,6 +13,18 @@ FILESYSTEM_PARTITIONS = {"spiffs", "littlefs", "fat"}
 
 
 def _parse_size(value):
+    """Parse a partition table size or offset.
+
+    Args:
+        value: An int, or a string in hex (``0x...``), decimal, or with a ``K``/``M`` suffix
+            (KiB/MiB, case-insensitive).
+
+    Returns:
+        The value in bytes.
+
+    Raises:
+        ValueError: If the string matches none of the supported formats.
+    """
     if isinstance(value, int):
         return value
     value = str(value).strip()
@@ -27,6 +39,22 @@ def _parse_size(value):
 
 
 def resolve_fs_partition(env):
+    """Find the last data partition of type spiffs, littlefs or fat in the configured partition CSV.
+
+    Blank lines and ``#`` comment lines are ignored. An empty offset is derived from the end of
+    the previous partition, aligned to 64 KiB for app partitions and to 4 bytes otherwise.
+
+    Args:
+        env: PlatformIO SCons construction environment providing ``$PARTITIONS_TABLE_CSV``.
+
+    Returns:
+        A dict with ``name``, ``type``, ``subtype`` (strings) and ``offset`` and ``size`` (ints,
+        bytes), or None when no partition table is configured or it has no filesystem partition.
+
+    Raises:
+        RuntimeError: If the configured partition table file does not exist.
+        ValueError: If an offset or size cannot be parsed.
+    """
     partitions_csv = env.subst("$PARTITIONS_TABLE_CSV")
     if not partitions_csv:
         print("[fs_partition] No partition table configured; skipping filesystem partition lookup.")

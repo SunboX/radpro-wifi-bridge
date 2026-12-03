@@ -13,6 +13,22 @@ dns_source = framework_source.with_name("WiFiGeneric.cpp")
 
 
 def use_patched_wifi_client(build_env, node):
+    """Swap a framework networking source for the copy patched by the CMake framework patches.
+
+    PlatformIO compiles WiFiClient.cpp, WiFiGeneric.cpp and WebServer's Parsing.cpp as part of
+    separate Arduino libraries, so the patched copies CMake writes to
+    ``$BUILD_DIR/framework-patches/`` must be substituted through build middleware.
+
+    Args:
+        build_env: PlatformIO SCons construction environment of the library being built.
+        node: SCons file node of the source about to be compiled.
+
+    Returns:
+        The original node for unrelated sources, otherwise a file node for the patched copy.
+
+    Raises:
+        RuntimeError: If the patched copy was not generated, so an unpatched build never slips through.
+    """
     source = Path(node.srcnode().get_abspath()).resolve()
     if source not in (framework_source.resolve(), http_parser_source.resolve(), dns_source.resolve()):
         return node

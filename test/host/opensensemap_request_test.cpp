@@ -12,12 +12,19 @@
 
 namespace
 {
+/** Fake network client that records written bytes and can accept at most `limit` bytes per write. */
 struct Client
 {
     std::string wire;
     size_t calls = 0;
     size_t limit = std::numeric_limits<size_t>::max();
 
+    /**
+     * Records up to `limit` bytes of one write.
+     * @param bytes Bytes to send; must not be null when @p size is non-zero.
+     * @param size Number of bytes offered.
+     * @return Number of bytes accepted, at most `limit`.
+     */
     size_t write(const uint8_t *bytes, size_t size)
     {
         ++calls;
@@ -27,6 +34,10 @@ struct Client
     }
 };
 
+/**
+ * Builds the two-sensor openSenseMap measurement array used by all tests.
+ * @return JSON array with a count rate and a dose rate entry.
+ */
 JsonDocument measurements()
 {
     JsonDocument payload;
@@ -35,6 +46,7 @@ JsonDocument measurements()
     return payload;
 }
 
+/** The complete HTTP request (headers and JSON body) is sent in a single write with the expected headers. */
 void testCompleteHttpRequestUsesOneWrite()
 {
     Client client;
@@ -55,6 +67,7 @@ void testCompleteHttpRequestUsesOneWrite()
     assert(client.wire == expected);
 }
 
+/** A short write fails with WriteFailed after one call, even though the client sets no Print error flag. */
 void testShortWritesAreFailuresWithoutPrintErrorFlag()
 {
     const auto payload = measurements();
@@ -72,6 +85,7 @@ void testShortWritesAreFailuresWithoutPrintErrorFlag()
     }
 }
 
+/** A request of exactly kCapacity - 1 bytes is sent, while one byte more or an oversized payload fails with TooLarge before anything is written. */
 void testCapacityBoundaryAndOversizedPayloadDoNotSendTruncatedJson()
 {
     const auto payload = measurements();
@@ -99,6 +113,10 @@ void testCapacityBoundaryAndOversizedPayloadDoNotSendTruncatedJson()
 }
 } // namespace
 
+/**
+ * Runs the openSenseMap request tests.
+ * @return 0 when every test passes; a failed assertion aborts the process.
+ */
 int main()
 {
     testCompleteHttpRequestUsesOneWrite();

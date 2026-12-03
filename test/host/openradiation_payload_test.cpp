@@ -18,6 +18,10 @@ using OpenRadiationPayload::redactSecrets;
 
 namespace
 {
+/**
+ * Builds a configuration with valid OpenRadiation credentials, location, and measurement metadata.
+ * @return Complete configuration that passes payload validation.
+ */
 AppConfig makeConfig()
 {
     AppConfig config;
@@ -33,6 +37,7 @@ AppConfig makeConfig()
     return config;
 }
 
+/** The payload carries the API key, report metadata, routine non-manual context, user credentials, measurement metadata, and the hit count from the pulse delta. */
 void testBuildsPayloadWithUserAssociationAndRoutineContext()
 {
     AppConfig config = makeConfig();
@@ -67,6 +72,7 @@ void testBuildsPayloadWithUserAssociationAndRoutineContext()
     assert(data["hitsNumber"].as<uint32_t>() == 42);
 }
 
+/** A missing API key, user ID, or user password each fails with its own error, and the credential error message names only the missing field and never the secret. */
 void testRequiresApiKeyUserIdAndUserPassword()
 {
     AppConfig config = makeConfig();
@@ -122,6 +128,7 @@ void testRequiresApiKeyUserIdAndUserPassword()
     assert(message.find("top-secret-password") == std::string::npos);
 }
 
+/** redactSecrets() masks the API key and user password but keeps the user ID readable. */
 void testRedactsApiKeyAndUserPasswordButKeepsUserId()
 {
     AppConfig config = makeConfig();
@@ -148,6 +155,10 @@ void testRedactsApiKeyAndUserPasswordButKeepsUserId()
 }
 } // namespace
 
+/**
+ * Runs the OpenRadiation payload tests.
+ * @return 0 when every test passes; a failed assertion aborts the process.
+ */
 int main()
 {
     testBuildsPayloadWithUserAssociationAndRoutineContext();

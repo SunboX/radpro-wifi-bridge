@@ -16,23 +16,37 @@ namespace
 {
     constexpr const char *kRemoteOtaBaseUrl = "https://sunbox.github.io/radpro-wifi-bridge/web-install/";
     constexpr const char *kRemoteManifestUrl = "https://sunbox.github.io/radpro-wifi-bridge/web-install/manifest.json";
-    constexpr unsigned long kRemoteManifestRefreshMs = 5UL * 60UL * 1000UL;
-    constexpr size_t kOtaDownloadBuffer = 1024;
+    constexpr unsigned long kRemoteManifestRefreshMs = 5UL * 60UL * 1000UL; // cache lifetime of the latest-version check
+    constexpr size_t kOtaDownloadBuffer = 1024;                             // stack buffer for streamed downloads, bytes
+    // The bootloader (0x0) and the partition table (0x8000) live below this offset and are never rewritten over the air.
     constexpr uint32_t kMinWritableOffset = 0x00010000;
     using ErrorJsonDoc = JsonDocument;
     using StatusJsonDoc = JsonDocument;
     using ManifestJsonDoc = JsonDocument;
 
+    /**
+     * Decides whether a remote manifest part may be flashed by the remote OTA task.
+     *
+     * @param path Part path from the manifest; matched case-insensitively.
+     * @param offset Flash offset in bytes.
+     * @return false for offsets below kMinWritableOffset and for paths containing "bootloader" or "partition".
+     */
     bool isWritableManifestPart(const String &path, uint32_t offset)
     {
         if (offset < kMinWritableOffset)
+        {
             return false;
+        }
         String lower = path;
         lower.toLowerCase();
         if (lower.indexOf(F("bootloader")) >= 0)
+        {
             return false;
+        }
         if (lower.indexOf(F("partition")) >= 0)
+        {
             return false;
+        }
         return true;
     }
 }
@@ -40,7 +54,9 @@ namespace
 void WiFiPortalService::sendJson(int code, const String &body)
 {
     if (!manager_.server)
+    {
         return;
+    }
     manager_.server->sendHeader("Cache-Control", "no-cache, no-store, must-revalidate");
     manager_.server->sendHeader("Pragma", "no-cache");
     manager_.server->sendHeader("Expires", "0");
@@ -50,7 +66,9 @@ void WiFiPortalService::sendJson(int code, const String &body)
 void WiFiPortalService::sendOtaPage(const String &message)
 {
     if (!manager_.server)
+    {
         return;
+    }
 
     bool isError = message.startsWith(F("ERROR:"));
     String display = isError ? message.substring(6) : message;
@@ -139,10 +157,14 @@ void WiFiPortalService::refreshLatestRemoteVersion(bool force)
 {
     unsigned long now = millis();
     if (!force && latestRemoteCheckMs_ != 0 && now - latestRemoteCheckMs_ < kRemoteManifestRefreshMs)
+    {
         return;
+    }
 
     if (manifestTaskHandle_)
+    {
         return;
+    }
 
     manifestForceRefresh_ = force;
     BaseType_t created = xTaskCreatePinnedToCore(&WiFiPortalService::manifestTaskThunk,
@@ -164,7 +186,9 @@ void WiFiPortalService::refreshLatestRemoteVersion(bool force)
 void WiFiPortalService::handleOtaStatus()
 {
     if (!manager_.server)
+    {
         return;
+    }
 
     refreshLatestRemoteVersion(false);
 
@@ -172,9 +196,13 @@ void WiFiPortalService::handleOtaStatus()
     JsonDocument doc;
     doc["currentVersion"] = BRIDGE_FIRMWARE_VERSION;
     if (latestRemoteVersion_.length())
+    {
         doc["latestVersion"] = latestRemoteVersion_;
+    }
     if (latestRemoteError_.length())
+    {
         doc["latestError"] = latestRemoteError_;
+    }
     doc["latestCheckedMs"] = latestRemoteCheckMs_;
 
     JsonObject ota = doc["ota"].to<JsonObject>();
@@ -207,7 +235,9 @@ void WiFiPortalService::handleOtaStatus()
 void WiFiPortalService::handleOtaFetch()
 {
     if (!manager_.server)
+    {
         return;
+    }
 
     if (otaTaskHandle_)
     {
@@ -272,7 +302,9 @@ void WiFiPortalService::handleOtaFetch()
 void WiFiPortalService::handleOtaUploadBegin()
 {
     if (!manager_.server)
+    {
         return;
+    }
 
     if (otaTaskHandle_)
     {
@@ -323,7 +355,9 @@ void WiFiPortalService::handleOtaUploadBegin()
 void WiFiPortalService::handleOtaUploadPartBegin()
 {
     if (!manager_.server)
+    {
         return;
+    }
 
     if (!otaService_.status().busy)
     {
@@ -379,7 +413,9 @@ void WiFiPortalService::handleOtaUploadPartBegin()
 void WiFiPortalService::handleOtaUploadPartChunk()
 {
     if (!manager_.server)
+    {
         return;
+    }
 
     if (!otaService_.status().busy)
     {
@@ -432,7 +468,9 @@ void WiFiPortalService::handleOtaUploadPartChunk()
 void WiFiPortalService::handleOtaUploadPartFinish()
 {
     if (!manager_.server)
+    {
         return;
+    }
 
     if (!otaService_.status().busy)
     {
@@ -458,7 +496,9 @@ void WiFiPortalService::handleOtaUploadPartFinish()
 
     String path = manager_.server->arg("path");
     if (path.length())
+    {
         setOtaMessage(String(F("Finished ")) + path);
+    }
 
     ErrorJsonDoc doc;
     doc["ok"] = true;
@@ -470,7 +510,9 @@ void WiFiPortalService::handleOtaUploadPartFinish()
 void WiFiPortalService::handleOtaUploadFinish()
 {
     if (!manager_.server)
+    {
         return;
+    }
 
     if (!otaService_.finish())
     {
@@ -499,7 +541,9 @@ void WiFiPortalService::handleOtaUploadFinish()
 void WiFiPortalService::handleOtaCancel()
 {
     if (!manager_.server)
+    {
         return;
+    }
 
     otaService_.abort(F("Cancelled by user."));
     BridgeFileSystem::mount(log_, "ota-cancel", false);
@@ -595,7 +639,9 @@ bool WiFiPortalService::fetchRemoteManifest(String &manifestJson, String &versio
 
     version = doc["version"].as<const char *>();
     if (!version.length())
+    {
         version = F("unknown");
+    }
     return true;
 }
 
@@ -609,7 +655,9 @@ bool WiFiPortalService::downloadRemotePart(const String &baseUrl, const String &
 
     String url = baseUrl;
     if (!url.endsWith("/"))
+    {
         url += '/';
+    }
     url += path;
 
     WiFiClientSecure client;

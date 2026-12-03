@@ -29,7 +29,7 @@ These values appear on the device details page and are needed in the bridge port
 ## 3. Publishing Behaviour
 
 - The bridge waits until it has both tube rate (CPM) and dose rate (µSv/h) readings.
-- It sends a single HTTP GET request to `https://www.gmcmap.com/log2.asp` with:
+- It sends a single HTTP GET request to `http://www.gmcmap.com/log2.asp` over plain HTTP (port 80), so the Account ID and Device ID travel unencrypted. The request contains:
   - `AID=<Account ID>`
   - `GID=<Device ID>`
   - `CPM=<tube rate rounded to the nearest whole CPM>`

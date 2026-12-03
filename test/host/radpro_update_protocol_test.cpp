@@ -1,5 +1,7 @@
 // SPDX-FileCopyrightText: 2026 André Fiedler
+//
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "RadProUpdate/Stm32Bootloader.h"
 #include "RadProUpdate/FirmwareCatalog.h"
 #include <cassert>
@@ -7,21 +9,57 @@
 #include <vector>
 #include <iostream>
 
+/** Fake serial transport that records every write and replays scripted bootloader reply bytes. */
 struct Fake : RadProUpdate::Transport
 {
     std::vector<std::vector<uint8_t>> sent;
     std::deque<uint8_t> replies;
     bool writeOk = true;
+
+    /**
+     * Records one write as a separate frame.
+     * @param data Bytes to send; must not be null when @p size is non-zero.
+     * @param size Number of bytes.
+     * @return `writeOk`.
+     */
     bool write(const uint8_t *data, size_t size) override
-    { sent.emplace_back(data, data + size); return writeOk; }
+    {
+        sent.emplace_back(data, data + size);
+        return writeOk;
+    }
+
+    /**
+     * Pops scripted reply bytes. The timeout is ignored.
+     * @param data Destination buffer of at least @p size bytes.
+     * @param size Number of bytes to read.
+     * @return True when enough scripted bytes were queued; false without consuming any otherwise.
+     */
     bool read(uint8_t *data, size_t size, uint32_t) override
     {
-        if (replies.size() < size) return false;
-        for (size_t i = 0; i < size; ++i) { data[i] = replies.front(); replies.pop_front(); }
+        if (replies.size() < size)
+        {
+            return false;
+        }
+        for (size_t i = 0; i < size; ++i)
+        {
+            data[i] = replies.front();
+            replies.pop_front();
+        }
         return true;
     }
+
+    /** Does nothing; there is no pending input to discard. */
     void drain() override {}
 };
+
+/**
+ * Verifies the Rad Pro update catalog and the STM32 ROM bootloader protocol: unsupported models and
+ * firmware versions are refused, every catalog image fits its model's flash and has a SHA-256, locale
+ * lookups reject path traversal, identify() checks the product ID, extended and standard erase, write,
+ * and read commands send the documented frames with XOR checksums, invalid addresses or lengths are
+ * rejected before sending, no payload follows a NACK, and a missing ACK fails go().
+ * @return 0 when every assertion passes; a failed assertion aborts the process.
+ */
 int main()
 {
     using namespace RadProUpdate;

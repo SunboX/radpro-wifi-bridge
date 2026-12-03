@@ -1,4 +1,7 @@
+// SPDX-FileCopyrightText: 2026 André Fiedler
+//
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "Runtime/StallRecorder.h"
 #include "DeviceManager.h"
 #include "Network/BridgeDnsResolver.h"
@@ -12,6 +15,7 @@ namespace StallRecorder
 {
 namespace
 {
+// Set once in begin() before the sampler task starts.
 UsbCdcHost *usb = nullptr;
 DeviceManager *detector = nullptr;
 uint32_t bootId = 0;
@@ -26,6 +30,8 @@ struct Progress
     uint8_t disconnectReason = 0;
     bool polling = false, havePoll = false, haveReply = false, wifi = false;
 };
+// live and mqttTransport are guarded by progressLock; monitor, pendingSave,
+// writeErrors and lastWriteMs by historyLock.
 Progress live;
 constexpr size_t mqttCallCount = static_cast<size_t>(Stage::MqttClose) - static_cast<size_t>(Stage::MqttConnect) + 1;
 struct MqttTransportStats
@@ -42,6 +48,12 @@ bool samplerRunning = false, pendingSave = false;
 uint32_t writeErrors = 0, lastWriteMs = 0;
 constexpr char storageName[] = "bridge-stalls";
 
+/**
+ * Returns the diagnostic name of a stage.
+ *
+ * @param stage Stage to name.
+ * @return Static string; `unknown` for values outside the table.
+ */
 const char *stageName(Stage stage)
 {
     static const char *const names[] = {"startup", "updater", "time sync", "USB startup", "detector poll",
@@ -52,6 +64,16 @@ const char *stageName(Stage stage)
     return index < sizeof(names) / sizeof(names[0]) ? names[index] : "unknown";
 }
 
+/**
+ * Takes a consistent snapshot of the loop progress and USB counters.
+ *
+ * Requires begin() to have set usb and detector. Ages are computed with
+ * unsigned subtraction and stay correct across the millis() wraparound.
+ *
+ * @param armed Receives whether polling runs and a reply was seen.
+ * @param interval Receives the poll interval in milliseconds.
+ * @return Sample taken now.
+ */
 Sample sample(bool &armed, uint32_t &interval)
 {
     portENTER_CRITICAL(&progressLock);
@@ -71,24 +93,47 @@ Sample sample(bool &armed, uint32_t &interval)
             current.maxMqttGap, current.mqttState, current.haveMqttService};
 }
 
+/**
+ * Feeds a sample into the monitor and persists the history when needed.
+ *
+ * Writes NVS when the history changed, or retries a failed save at most once
+ * per 60000 ms. Holds historyLock during the flash write. Runs on the sampler
+ * task, or on the loop task for the reboot sample. Does nothing before begin().
+ *
+ * @param reboot true for the final sample before a USB watchdog restart.
+ */
 void observe(bool reboot)
 {
-    if (!usb) return;
+    if (!usb)
+    {
+        return;
+    }
     std::lock_guard<std::mutex> lock(historyLock);
     bool armed;
     uint32_t interval;
     const auto s = sample(armed, interval);
+    // Before SNTP sync the clock is near 1970; 1704067200 (2024-01-01) marks a set clock.
     const time_t epoch = time(nullptr);
     const bool changed = monitor.observe(bootId, epoch >= 1704067200 ? uint32_t(epoch) : 0,
                                          s, armed, interval, reboot);
-    if (!changed && (!pendingSave || s.uptimeMs - lastWriteMs < 60000)) return;
+    if (!changed && (!pendingSave || s.uptimeMs - lastWriteMs < 60000))
+    {
+        return;
+    }
     lastWriteMs = s.uptimeMs;
     Preferences prefs;
     pendingSave = !prefs.begin(storageName, false) ||
                   prefs.putBytes("history", &monitor.history, sizeof(History)) != sizeof(History);
-    if (pendingSave) ++writeErrors;
+    if (pendingSave)
+    {
+        ++writeErrors;
+    }
 }
 
+/**
+ * Sampler task body: observes once per 1000 ms forever. The unnamed FreeRTOS
+ * task parameter is unused (null).
+ */
 void sampler(void *)
 {
     for (;;)
@@ -98,13 +143,25 @@ void sampler(void *)
     }
 }
 
+/**
+ * Serializes a sample into a JSON object, omitting ages that have no event.
+ *
+ * @param out Object to fill.
+ * @param s Sample to write.
+ */
 void writeSample(JsonObject out, const Sample &s)
 {
     out["uptimeMs"] = s.uptimeMs;
     out["stage"] = stageName(s.stage);
     out["stageAgeMs"] = s.stageMs;
-    if (s.havePoll) out["lastPollAgeMs"] = s.pollMs;
-    if (s.haveReply) out["lastTelemetryAgeMs"] = s.replyMs;
+    if (s.havePoll)
+    {
+        out["lastPollAgeMs"] = s.pollMs;
+    }
+    if (s.haveReply)
+    {
+        out["lastTelemetryAgeMs"] = s.replyMs;
+    }
     out["lastQueuedCommand"] = DeviceManager::commandTypeName(static_cast<DeviceManager::CommandType>(s.command));
     out["usbConnected"] = s.usbConnected;
     out["connectionGeneration"] = s.generation;
@@ -112,10 +169,19 @@ void writeSample(JsonObject out, const Sample &s)
     out["txCompleted"] = s.txCompleted;
     out["txErrors"] = s.txErrors;
     out["lastTxError"] = s.lastTxError;
-    if (s.txAttempts) out["lastTxStartAgeMs"] = s.txStartMs;
-    if (s.txCompleted) out["lastTxEndAgeMs"] = s.txEndMs;
+    if (s.txAttempts)
+    {
+        out["lastTxStartAgeMs"] = s.txStartMs;
+    }
+    if (s.txCompleted)
+    {
+        out["lastTxEndAgeMs"] = s.txEndMs;
+    }
     out["rxPackets"] = s.rxPackets;
-    if (s.rxPackets) out["lastRxAgeMs"] = s.rxMs;
+    if (s.rxPackets)
+    {
+        out["lastRxAgeMs"] = s.rxMs;
+    }
     out["wifiConnectedAtLastLoop"] = s.wifiConnected;
     out["dnsPending"] = s.dnsPending;
     if (s.haveMqttService)
@@ -143,7 +209,9 @@ bool begin(UsbCdcHost &host, DeviceManager &device, uint32_t currentBoot)
     History saved;
     if (prefs.begin(storageName, true) && prefs.getBytesLength("history") == sizeof(saved) &&
         prefs.getBytes("history", &saved, sizeof(saved)) == sizeof(saved) && saved.valid())
+    {
         monitor.history = saved;
+    }
     samplerRunning = xTaskCreate(sampler, "stall-capture", 4096, nullptr, 1, nullptr) == pdPASS;
     return samplerRunning;
 }
@@ -167,7 +235,10 @@ void restore(Location location)
     {
         auto &maximum = mqttTransport.maxCallMs[static_cast<size_t>(live.stage) - static_cast<size_t>(Stage::MqttConnect)];
         const uint32_t elapsed = now - live.entered;
-        if (elapsed > maximum) maximum = elapsed;
+        if (elapsed > maximum)
+        {
+            maximum = elapsed;
+        }
     }
     live.stage = location.stage;
     live.entered = location.since;
@@ -178,7 +249,10 @@ void setPolling(bool enabled, uint32_t intervalMs, bool wifiConnected)
 {
     portENTER_CRITICAL(&progressLock);
     live.polling = enabled;
-    if (!enabled) live.haveReply = false;
+    if (!enabled)
+    {
+        live.haveReply = false;
+    }
     live.interval = intervalMs;
     live.wifi = wifiConnected;
     portEXIT_CRITICAL(&progressLock);
@@ -217,21 +291,30 @@ void mqttServiceFinished(int clientState)
     const uint32_t now = millis();
     portENTER_CRITICAL(&progressLock);
     const uint32_t gap = now - live.mqttServiced;
-    if (live.haveMqttService && gap > live.maxMqttGap) live.maxMqttGap = gap;
+    if (live.haveMqttService && gap > live.maxMqttGap)
+    {
+        live.maxMqttGap = gap;
+    }
     live.mqttServiced = now;
     live.haveMqttService = true;
     live.mqttState = static_cast<int8_t>(clientState);
     portEXIT_CRITICAL(&progressLock);
 }
 
-void beforeWatchdogRestart() { observe(true); }
+void beforeWatchdogRestart()
+{
+    observe(true);
+}
 
 void mqttWriteFailed(uint32_t elapsedMs, int error)
 {
     const uint32_t now = millis();
     portENTER_CRITICAL(&progressLock);
     ++mqttTransport.failures;
-    if (error == ETIMEDOUT) ++mqttTransport.timeouts;
+    if (error == ETIMEDOUT)
+    {
+        ++mqttTransport.timeouts;
+    }
     mqttTransport.lastError = error;
     mqttTransport.lastFailureMs = now;
     mqttTransport.lastWriteMs = elapsedMs;
@@ -249,7 +332,9 @@ void appendJson(JsonObject out)
     JsonObject transport = out["mqttTransport"].to<JsonObject>();
     JsonObject durations = transport["maxCallMs"].to<JsonObject>();
     for (size_t i = 0; i < mqttCallCount; ++i)
+    {
         durations[stageName(static_cast<Stage>(static_cast<size_t>(Stage::MqttConnect) + i))] = stats.maxCallMs[i];
+    }
     transport["writeFailures"] = stats.failures;
     transport["writeTimeouts"] = stats.timeouts;
     if (stats.failures)
@@ -291,22 +376,42 @@ void appendJson(JsonObject out)
         const Incident &r = copy.records[(copy.next + History::capacity - copy.count + i) % History::capacity];
         JsonObject item = records.add<JsonObject>();
         item["bootId"] = r.bootId;
-        if (r.startedUtc) item["deviceEpoch"] = r.startedUtc;
+        if (r.startedUtc)
+        {
+            item["deviceEpoch"] = r.startedUtc;
+        }
         const char *outcome = "interrupted";
         switch (r.outcome)
         {
-        case Outcome::Observing: if (r.bootId == bootId) outcome = "observing"; break;
-        case Outcome::Recovered: outcome = "recovered"; break;
-        case Outcome::UsbWatchdog: outcome = "USB watchdog restart"; break;
-        case Outcome::Suspended: outcome = "polling suspended"; break;
+        case Outcome::Observing:
+            if (r.bootId == bootId)
+            {
+                outcome = "observing";
+            }
+            break;
+        case Outcome::Recovered:
+            outcome = "recovered";
+            break;
+        case Outcome::UsbWatchdog:
+            outcome = "USB watchdog restart";
+            break;
+        case Outcome::Suspended:
+            outcome = "polling suspended";
+            break;
         }
         item["outcome"] = outcome;
         writeSample(item["first"].to<JsonObject>(), r.first);
         if (r.outcome != Outcome::Observing)
         {
             item["closedUptimeMs"] = r.last.uptimeMs;
-            if (r.outcome == Outcome::UsbWatchdog) writeSample(item["atRestart"].to<JsonObject>(), r.last);
-            if (r.outcome == Outcome::Recovered) writeSample(item["atRecovery"].to<JsonObject>(), r.last);
+            if (r.outcome == Outcome::UsbWatchdog)
+            {
+                writeSample(item["atRestart"].to<JsonObject>(), r.last);
+            }
+            if (r.outcome == Outcome::Recovered)
+            {
+                writeSample(item["atRecovery"].to<JsonObject>(), r.last);
+            }
         }
     }
 }

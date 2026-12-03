@@ -14,6 +14,18 @@ args = parser.parse_args()
 source = (root / 'components/usb_host_cdc_acm/cdc_acm_host.c').read_text()
 
 def function(signature, text=source):
+    """Extract one C function definition, including its body, from source text.
+
+    Args:
+        signature: Exact text that starts the definition, for example the return type and name.
+        text: Source to search; defaults to the pinned cdc_acm_host.c.
+
+    Returns:
+        The definition from the signature through the matching closing brace.
+
+    Raises:
+        ValueError: If the signature or its opening brace is not found.
+    """
     start = text.index(signature)
     brace = text.index('{', start)
     depth = 1
