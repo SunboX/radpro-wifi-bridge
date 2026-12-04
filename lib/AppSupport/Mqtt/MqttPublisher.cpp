@@ -9,23 +9,6 @@
 #include "Mqtt/MqttAvailability.h"
 #include "Runtime/StallRecorder.h"
 
-const std::array<DeviceManager::CommandType, 15> MqttPublisher::kRetainedTypes_ = {
-    DeviceManager::CommandType::DeviceId,
-    DeviceManager::CommandType::DevicePower,
-    DeviceManager::CommandType::DeviceBatteryVoltage,
-    DeviceManager::CommandType::DeviceBatteryPercent,
-    DeviceManager::CommandType::DeviceTime,
-    DeviceManager::CommandType::DeviceTimeZone,
-    DeviceManager::CommandType::DeviceSensitivity,
-    DeviceManager::CommandType::TubeTime,
-    DeviceManager::CommandType::TubePulseCount,
-    DeviceManager::CommandType::TubeRate,
-    DeviceManager::CommandType::TubeDoseRate,
-    DeviceManager::CommandType::TubeDeadTime,
-    DeviceManager::CommandType::TubeDeadTimeCompensation,
-    DeviceManager::CommandType::TubeHVFrequency,
-    DeviceManager::CommandType::TubeHVDutyCycle};
-
 MqttPublisher::MqttPublisher(AppConfig &config, Print &log, LedController &led)
     : config_(config),
       log_(log),
@@ -39,7 +22,7 @@ MqttPublisher::MqttPublisher(AppConfig &config, Print &log, LedController &led)
 
     for (size_t i = 0; i < retainedStates_.size(); ++i)
     {
-        retainedStates_[i].type = kRetainedTypes_[i];
+        retainedStates_[i].type = MqttEntities::kRetainedTypes[i];
     }
 }
 
@@ -227,11 +210,18 @@ void MqttPublisher::handleCommandResult(DeviceManager::CommandType type, const S
         }
         return;
     case DeviceManager::CommandType::DeviceFirmware:
+        if (!value.length())
+        {
+            return;
+        }
         if (value != deviceFirmware_)
         {
             deviceFirmware_ = value;
             restartDiscovery();
         }
+        // Rad Pro reports the firmware only in the `GET deviceId` reply after
+        // attach, so this retained value is the only copy subscribers get.
+        publishCommand(type, value, true);
         return;
     case DeviceManager::CommandType::DeviceLocale:
         deviceLocale_ = value;

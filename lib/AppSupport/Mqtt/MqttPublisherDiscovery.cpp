@@ -58,33 +58,8 @@ void MqttPublisher::publishDiscovery()
         return;
     }
 
-    struct DiscoveryEntry
-    {
-        DeviceManager::CommandType type;
-        const char *component;
-        const char *objectId;
-        const char *name;
-        const char *unit;
-        const char *deviceClass;
-        const char *stateClass;
-        const char *payloadOn;
-        const char *payloadOff;
-        const char *icon;
-    };
-
-    static const DiscoveryEntry kEntities[] = {
-        {DeviceManager::CommandType::DevicePower, "binary_sensor", "power", "Power", nullptr, "power", nullptr, "ON", "OFF", "mdi:power-plug"},
-        {DeviceManager::CommandType::DeviceBatteryVoltage, "sensor", "battery_voltage", "Battery Voltage", "V", "voltage", "measurement", nullptr, nullptr, "mdi:flash"},
-        {DeviceManager::CommandType::DeviceBatteryPercent, "sensor", "battery", "Battery", "%", "battery", "measurement", nullptr, nullptr, "mdi:battery"},
-        {DeviceManager::CommandType::TubeRate, "sensor", "tube_rate", "Tube Rate", "cpm", nullptr, "measurement", nullptr, nullptr, "mdi:chart-line"},
-        {DeviceManager::CommandType::TubeDoseRate, "sensor", "tube_dose_rate", "Dose Rate", "µSv/h", nullptr, "measurement", nullptr, nullptr, "mdi:radioactive"},
-        {DeviceManager::CommandType::TubePulseCount, "sensor", "tube_pulse_count", "Tube Pulse Count", nullptr, nullptr, "total_increasing", nullptr, nullptr, "mdi:pulse"},
-        {DeviceManager::CommandType::DeviceSensitivity, "sensor", "tube_sensitivity", "Tube Sensitivity", "cpm/µSv/h", nullptr, nullptr, nullptr, nullptr, "mdi:tune-vertical"},
-        {DeviceManager::CommandType::TubeDeadTime, "sensor", "tube_dead_time", "Tube Dead Time", "s", nullptr, nullptr, nullptr, nullptr, "mdi:timer-outline"},
-        {DeviceManager::CommandType::TubeHVFrequency, "sensor", "tube_hv_frequency", "Tube HV Frequency", "Hz", "frequency", "measurement", nullptr, nullptr, "mdi:waveform"},
-        {DeviceManager::CommandType::TubeHVDutyCycle, "sensor", "tube_hv_duty_cycle", "Tube HV Duty Cycle", nullptr, nullptr, nullptr, nullptr, nullptr, "mdi:sine-wave"}};
-
-    const size_t entityCount = sizeof(kEntities) / sizeof(kEntities[0]);
+    const auto &kEntities = MqttEntities::kDiscoveryEntities;
+    const size_t entityCount = kEntities.size();
     const size_t next = discovery_.nextEntity(entityCount);
     if (next >= entityCount)
     {
@@ -110,7 +85,8 @@ void MqttPublisher::publishDiscovery()
                                entry.stateClass,
                                entry.payloadOn,
                                entry.payloadOff,
-                               entry.icon))
+                               entry.icon,
+                               entry.entityCategory))
     {
         discovery_.advance(entityCount);
     }
@@ -135,7 +111,7 @@ bool MqttPublisher::publishDiscoveryEntity(DeviceManager::CommandType type,
                                            const char *entityCategory,
                                            const char *leafOverride)
 {
-    String leaf = (leafOverride && *leafOverride) ? String(leafOverride) : commandLeaf(type);
+    String leaf = (leafOverride && *leafOverride) ? String(leafOverride) : String(MqttEntities::stateLeaf(type));
     if (!leaf.length())
     {
         return true;

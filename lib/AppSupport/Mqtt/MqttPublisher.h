@@ -15,6 +15,7 @@
 #include "DeviceManager.h"
 #include "Mqtt/MqttCommandQueue.h"
 #include "Mqtt/MqttDiscoveryState.h"
+#include "Mqtt/MqttEntities.h"
 #include "Mqtt/MqttTransport.h"
 #include "Led/LedController.h"
 
@@ -249,7 +250,8 @@ private:
      * Publishes one command result taken from the queue.
      *
      * Model and firmware replies update the discovery device block and
-     * schedule discovery again; the locale is only cached. A new detector ID
+     * schedule discovery again when they change; the firmware is also
+     * published retained as `deviceFirmware`. The locale is only cached. A new detector ID
      * switches all topics to the new slug and schedules discovery and a full
      * retained republish. Power is published as `ON`/`OFF` for `1`/`0`. Random
      * data and data log values are published without the retain flag, all
@@ -291,8 +293,8 @@ private:
      * MqttDiscoveryTooLarge LED fault when the payload does not fit the MQTT
      * buffer and clears it after a successful publish.
      *
-     * @param type Command whose state topic the entity reads. Ignored when
-     *        leafOverride is set.
+     * @param type Command whose state topic (MqttEntities::stateLeaf()) the
+     *        entity reads. Ignored when leafOverride is set.
      * @param component Home Assistant component, for example `sensor`. Not null.
      * @param objectId Entity object ID within the device. Not null.
      * @param name Entity name. Null or empty uses the device name.
@@ -332,15 +334,6 @@ private:
      * @return Complete topic.
      */
     String buildTopic(const String &leaf) const;
-
-    /**
-     * Maps a command to its state topic leaf.
-     *
-     * @param type Command type.
-     * @return Leaf name, or an empty string for commands without a state topic
-     *         (model, firmware, locale and unknown types).
-     */
-    String commandLeaf(DeviceManager::CommandType type) const;
 
     /**
      * Converts free text into a lowercase MQTT and Home Assistant slug.
@@ -391,7 +384,7 @@ private:
     /**
      * Publishes a command value and records it for retained republishing.
      *
-     * For retained commands listed in kRetainedTypes_, stores the payload so
+     * For retained commands listed in MqttEntities::kRetainedTypes, stores the payload so
      * it is published again after a reconnect or topic change. A failed
      * publish keeps the value pending and allows an immediate republish pass.
      *
@@ -521,8 +514,7 @@ private:
     MqttDiscoveryProgress discovery_;
     unsigned long lastDiscoveryAttempt_ = 0;
     unsigned long lastRepublishAttempt_ = 0;
-    static const std::array<DeviceManager::CommandType, 15> kRetainedTypes_;
-    std::array<RetainedState, kRetainedTypes_.size()> retainedStates_;
+    std::array<RetainedState, MqttEntities::kRetainedTypes.size()> retainedStates_;
     LedController &led_;
     String bridgeVersion_;
     bool bridgeVersionDirty_ = true;

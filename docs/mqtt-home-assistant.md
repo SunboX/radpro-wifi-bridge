@@ -29,11 +29,16 @@ This guide walks through configuring the RadPro WiFi Bridge to publish RadPro te
 
 Once connected, every RadPro response is forwarded to MQTT. The bridge publishes (retained) leaves such as:
 
-- `bridgeVersion`, `deviceId`, `devicePower`
+- `bridgeVersion`, `deviceId`, `deviceFirmware`, `devicePower`
 - `deviceBatteryVoltage`, `deviceBatteryPercent`
 - `tubePulseCount`, `tubeRate`, `tubeDoseRate`, `tubeDeadTime`, `tubeDeadTimeCompensation`
 - `tubeHvFrequency`, `tubeHvDutyCycle`
 - Diagnostic entries like `randomData` or `dataLog` (not retained)
+
+`bridgeVersion` is the firmware version of the bridge itself. `deviceFirmware` is
+the firmware the detector reports in its `GET deviceId` reply, for example
+`Rad Pro 3.2`. The detector reports it once after it is attached, so the topic
+updates after a detector firmware update when the detector reconnects.
 - A retained bridge `availability` status (`online` or `offline`). Its topic uses
   the bridge's `esp32s3-<MAC>` identifier instead of the detector ID, following
   the same topic templates. With default settings it is
@@ -99,7 +104,7 @@ As soon as the bridge learns the RadPro device ID it emits MQTT Discovery payloa
 - Pulse count
 - Battery voltage & percentage
 - Device power state
-- Bridge firmware/diagnostics
+- Bridge firmware version and detector firmware version (diagnostic sensors)
 
 The discovery device block uses the model the detector reports (for example
 `Bosean FS-5000`) and its first word as the manufacturer. Until the detector has

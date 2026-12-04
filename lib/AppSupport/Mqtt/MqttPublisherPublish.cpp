@@ -9,8 +9,8 @@
 
 bool MqttPublisher::publishCommand(DeviceManager::CommandType type, const String &payload, bool retain)
 {
-    String leaf = commandLeaf(type);
-    if (!leaf.length())
+    const char *leaf = MqttEntities::stateLeaf(type);
+    if (!*leaf)
     {
         return false;
     }
@@ -191,8 +191,8 @@ void MqttPublisher::republishRetained()
             continue;
         }
 
-        String leaf = commandLeaf(state.type);
-        if (!leaf.length())
+        const char *leaf = MqttEntities::stateLeaf(state.type);
+        if (!*leaf)
         {
             state.pending = false;
             continue;

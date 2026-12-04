@@ -40,53 +40,6 @@ String MqttPublisher::buildTopic(const String &leaf) const
     return out;
 }
 
-String MqttPublisher::commandLeaf(DeviceManager::CommandType type) const
-{
-    switch (type)
-    {
-    case DeviceManager::CommandType::DeviceId:
-        return "deviceId";
-    case DeviceManager::CommandType::DeviceModel:
-    case DeviceManager::CommandType::DeviceFirmware:
-    case DeviceManager::CommandType::DeviceLocale:
-        return String();
-    case DeviceManager::CommandType::DevicePower:
-        return "devicePower";
-    case DeviceManager::CommandType::DeviceBatteryVoltage:
-        return "deviceBatteryVoltage";
-    case DeviceManager::CommandType::DeviceBatteryPercent:
-        return "deviceBatteryPercent";
-    case DeviceManager::CommandType::DeviceTime:
-        return "deviceTime";
-    case DeviceManager::CommandType::DeviceTimeZone:
-        return "deviceTimeZone";
-    case DeviceManager::CommandType::DeviceSensitivity:
-        return "tubeSensitivity";
-    case DeviceManager::CommandType::TubeTime:
-        return "tubeLifetime";
-    case DeviceManager::CommandType::TubePulseCount:
-        return "tubePulseCount";
-    case DeviceManager::CommandType::TubeRate:
-        return "tubeRate";
-    case DeviceManager::CommandType::TubeDoseRate:
-        return "tubeDoseRate";
-    case DeviceManager::CommandType::TubeDeadTime:
-        return "tubeDeadTime";
-    case DeviceManager::CommandType::TubeDeadTimeCompensation:
-        return "tubeDeadTimeCompensation";
-    case DeviceManager::CommandType::TubeHVFrequency:
-        return "tubeHvFrequency";
-    case DeviceManager::CommandType::TubeHVDutyCycle:
-        return "tubeHvDutyCycle";
-    case DeviceManager::CommandType::RandomData:
-        return "randomData";
-    case DeviceManager::CommandType::DataLog:
-        return "dataLog";
-    default:
-        return String();
-    }
-}
-
 String MqttPublisher::makeSlug(const String &raw) const
 {
     String slug;
