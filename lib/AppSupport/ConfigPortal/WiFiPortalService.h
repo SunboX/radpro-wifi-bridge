@@ -24,6 +24,7 @@
 #include "Logging/DebugLogStream.h"
 #include "Publishing/PublisherHealth.h"
 #include "ConfigPortal/WiFiReconnectPolicy.h"
+#include "Network/WiFiOutageHistory.h"
 
 class SafecastPublisher;
 class RadProUpdateService;
@@ -109,11 +110,14 @@ public:
 
     /**
      * Periodic Wi-Fi housekeeping: starts or stops the web portal as the station connects or disconnects,
-     * flags a DHCP timeout (WiFiReconnectPolicy::kDhcpTimeoutMs), retries the stored network every
-     * WiFiReconnectPolicy::kRetryIntervalMs, runs the gateway monitor, and performs a scheduled restart.
+     * flags a DHCP timeout (WiFiReconnectPolicy::kDhcpTimeoutMs), schedules a reconnect whenever the station
+     * is offline, retries the stored network every WiFiReconnectPolicy::kRetryIntervalMs, runs the gateway
+     * monitor, persists the Wi-Fi outage history (WiFiOutageRecorder::service()), and performs a scheduled
+     * restart.
      *
      * Call from the loop task every iteration; it is also called from the cooperative pump during network
-     * waits. Does not block, except that a due restart calls ESP.restart() after a 100 ms delay and never returns.
+     * waits. Does not block, except for a due NVS write of the outage history (a few milliseconds) and a due
+     * restart, which calls ESP.restart() after a 100 ms delay and never returns.
      */
     void maintain();
 
@@ -219,8 +223,8 @@ private:
 
     /**
      * Starts one reconnect attempt: records the attempt time (0 is stored as 1 because 0 means "none"), selects
-     * AP+STA while the configuration portal is active and STA otherwise, then calls WiFi.reconnect(). If that
-     * fails it calls WiFi.begin() with the last known SSID and passphrase, or with the stored credentials.
+     * AP+STA while the configuration portal is active and STA otherwise, then disconnects and connects through
+     * the Wi-Fi driver. If that fails it calls WiFi.begin() with the last known SSID and passphrase, or with the stored credentials.
      *
      * Non-blocking; the result arrives through handleWiFiEvent(). Logs the SSID but never the passphrase.
      */
@@ -231,10 +235,24 @@ private:
      * WiFiReconnectPolicy::kGatewayProbeIntervalMs. After WiFiReconnectPolicy::kGatewayFailureThreshold
      * consecutive failures on a previously reachable gateway it forces a reconnect (stale-link recovery).
      *
-     * @param connected true when WiFi.status() is WL_CONNECTED. Probes run only while connected, with no
-     *                  reconnect pending, no probe in flight, and a known gateway.
+     * @param connected Result of stationOnline(). Probes run only while connected, with no reconnect
+     *                  pending, no probe in flight, and a known gateway.
      */
     void maintainGatewayMonitor(bool connected);
+
+    /**
+     * Asks the Wi-Fi driver whether the station is associated and has an IPv4 address.
+     *
+     * The reconnect state machine uses this instead of `WiFi.status()`, which Arduino-ESP32 3.3.12 leaves at
+     * WL_CONNECTED after a disconnect with WIFI_REASON_AUTH_EXPIRE (see
+     * WiFiReconnectPolicy::isStationOnline()).
+     *
+     * Does not block beyond the driver's API lock. Safe on the loop task and the Wi-Fi event task.
+     *
+     * @return true when esp_wifi_sta_get_ap_info() reports an access point and the station address is not
+     *         0.0.0.0.
+     */
+    bool stationOnline() const;
 
     /**
      * Starts one asynchronous ICMP echo (1 request, 1000 ms timeout) to @p gateway through esp_ping.
@@ -256,6 +274,18 @@ private:
      * @param gateway Gateway to monitor; the default 0.0.0.0 disables probing until the next GOT_IP event.
      */
     void resetGatewayMonitor(const IPAddress &gateway = IPAddress());
+
+    /**
+     * Logs a one-line outage summary (WiFiOutage::formatSummary()): duration, disconnects by class, reconnect
+     * attempts, and the first and last failure reasons. Contains no SSID or credentials.
+     *
+     * Called from handleWiFiEvent() on the Wi-Fi event task. The line is written with a single println() so
+     * output of the loop task cannot split it.
+     *
+     * @param prefix Text that starts the line, for example "Wi-Fi outage ended". Must not be null.
+     * @param outage Closed outage to describe.
+     */
+    void logOutage(const char *prefix, const WiFiOutage::Record &outage);
 
     /**
      * esp_ping success callback; records the success under gatewayProbeLock_. Runs on the esp_ping task.

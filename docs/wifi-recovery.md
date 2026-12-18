@@ -7,6 +7,17 @@ The local gateway is probed every 30 seconds after it has answered at least once
 Three failed probes force a reconnect even if the Wi-Fi driver still reports a
 connection. A router that never answers ICMP does not arm this monitor.
 
+The state machine asks the Wi-Fi driver whether the station is online: it must be
+associated (`esp_wifi_sta_get_ap_info()`) and hold an IPv4 address. It does not
+use `WiFi.status()`. Arduino-ESP32 3.3.12 leaves that status at `WL_CONNECTED`
+when an access point ends an established connection with
+`WIFI_REASON_AUTH_EXPIRE` (2), until the IP-lost timer fires 120 seconds later.
+A bridge that trusted it treated its pending reconnect as complete and stayed
+offline until the next power cycle. Nothing else reconnects the station, because
+ESP-IDF never does and the bridge disables the Arduino auto-reconnect. An
+offline station therefore always has a reconnect scheduled, except during
+onboarding without stored credentials.
+
 Outbound publishers must not prevent recovery from running. The cooperative
 response-wait callback services the Wi-Fi recovery state machine, the web portal,
 and the existing MQTT connection. It does not recursively publish another batch.
@@ -30,6 +41,44 @@ a fix for the separate SYSTIMER/interrupt-watchdog stalls reported in issue #21.
 A short successful reconnect test cannot rule out a failure that previously took
 days to appear. Diagnose such a failure with a continuous serial log including
 the reset reason and panic backtrace.
+
+## Outage history
+
+`/bridge.json` includes a `wifiOutages` object. It keeps the latest four station
+outages in NVS (namespace `bridge-wifi`), so the record of an outage survives
+the restart or power cycle that often ends it. An outage starts with the first
+disconnect event and ends when the station gets an IP address again.
+
+| Field | Meaning |
+| ----- | ------- |
+| `ongoing` | `true` while the station is offline in the current boot. |
+| `storageErrors` | Failed NVS writes of the history since boot. |
+| `outages[].outcome` | `ongoing`, `recovered`, or `interrupted by restart` (the bridge restarted before the station recovered). |
+| `outages[].bootId`, `currentBoot` | Boot that recorded the outage, and whether it is the running boot. |
+| `outages[].startedEpoch` | Start in Unix seconds; missing when the clock was not set yet. |
+| `outages[].durationMs` | Time offline (`recovered`), or time until the last save before the restart (`interrupted by restart`). |
+| `outages[].offlineMs` | Time offline so far, only for an `ongoing` outage. |
+| `outages[].firstReason` | ESP-IDF `wifi_err_reason_t` that started the outage. |
+| `outages[].lastReason`, `lastFailureReason` | Latest reason, and the latest one that was not the bridge's own disconnect. |
+| `outages[].disconnects` | Disconnect events, split into `localLeaves` (the bridge's own), `authFailures`, and `linkFailures`. |
+| `outages[].reconnectAttempts` | Reconnect requests the bridge issued during the outage. |
+
+Counters saturate at 65535. The bridge writes the history when an outage opens
+or closes, and every five minutes while an outage is ongoing, so a restart can
+lose up to five minutes of counts and of the recorded length. The serial and web
+log print a summary when an outage ends, and at boot when the previous boot
+ended during one. An outage with one disconnect and no reconnect attempts over
+many minutes means the reconnect state machine stopped retrying.
+
+Every reconnect attempt disconnects before it connects, which reports
+`WIFI_REASON_ASSOC_LEAVE` (8). The bridge calls `esp_wifi_disconnect()` and
+`esp_wifi_connect()` for this, because `WiFi.reconnect()` in Arduino-ESP32 3.x
+skips the disconnect unless the station is associated. These own disconnects are
+counted as `localLeaves` and do not raise LED code 3. Common link reasons are `200` (beacon timeout),
+`201` (AP not found), and `203` (association failed). `15`, `202`, and `204`
+point at a rejected passphrase. `2` and `205` also raise code 3, but they mean
+that the access point did not answer the login; with a passphrase that worked
+before, suspect the access point or a weak link rather than the credentials.
 
 ## DNS request safety
 

@@ -8,6 +8,7 @@
 #include "DeviceInfo/ChipRevision.h"
 #include "Network/BridgeDnsResolver.h"
 #include "Runtime/StallRecorder.h"
+#include "Network/WiFiOutageRecorder.h"
 
 BridgeInfoPage::BridgeInfoPage(const PublisherHealth &openSenseMapHealth,
                                const PublisherHealth &gmcMapHealth,
@@ -61,6 +62,7 @@ String BridgeInfoPage::collectJson() const
     doc["heapFree"] = ESP.getFreeHeap();
     doc["heapMax"] = ESP.getMaxAllocHeap();
     StallRecorder::appendJson(doc["stallDiagnostics"].to<JsonObject>());
+    WiFiOutageRecorder::appendJson(doc["wifiOutages"].to<JsonObject>());
     const auto resolver = BridgeDnsResolver::snapshot();
     JsonObject dns = doc["dns"].to<JsonObject>();
     dns["ready"] = resolver.ready;

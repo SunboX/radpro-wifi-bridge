@@ -238,8 +238,8 @@ Certain faults latch a repeating red/orange sequence so you can diagnose issues 
 | ---- | ------------------------------------------------ | ------------------- |
 | 1    | NVS load failed (preferences missing)            | red ×1 → orange ×1  |
 | 2    | NVS write failed (configuration not saved)       | red ×1 → orange ×2  |
-| 3    | Wi‑Fi authentication / association error         | red ×1 → orange ×3  |
-| 4    | Wi‑Fi connected but no IP (DHCP/gateway)         | red ×1 → orange ×4  |
+| 3    | Wi‑Fi login rejected or not answered by the AP   | red ×1 → orange ×3  |
+| 4    | Wi‑Fi link lost, AP not found, or no IP (DHCP)   | red ×1 → orange ×4  |
 | 5    | Captive/config portal still required             | red ×1 → orange ×5  |
 | 6    | MQTT broker unreachable / DNS failure            | red ×1 → orange ×6  |
 | 7    | MQTT authentication failure                      | red ×1 → orange ×7  |
@@ -260,6 +260,8 @@ Certain faults latch a repeating red/orange sequence so you can diagnose issues 
 | 22   | Home Assistant broker without retained discovery | red ×1 → orange ×22 |
 | 23   | Last reset caused by brownout                    | red ×1 → orange ×23 |
 | 24   | Last reset caused by watchdog                    | red ×1 → orange ×24 |
+
+Code 3 is raised only for disconnect reasons that report a login the access point rejected or did not answer, or a failed key handshake. The bridge's own disconnect before each reconnect attempt (`WIFI_REASON_ASSOC_LEAVE`) raises no code; lost beacons, a missing AP, and refused associations show code 4. See [docs/wifi-recovery.md](docs/wifi-recovery.md#outage-history) for the outage history in `/bridge.json`.
 
 The lowest-numbered active fault is displayed. Resolving the root cause (for example, restoring Wi‑Fi credentials or saving NVS successfully) clears that code and reveals any higher-numbered faults that remain. Some codes are reserved for diagnostic scenarios outside normal runtime, but the blink language stays consistent if you raise them manually.
 

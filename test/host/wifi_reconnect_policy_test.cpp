@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <cassert>
+#include <cstdint>
+#include <initializer_list>
 #include <iostream>
 
 #include "ConfigPortal/WiFiReconnectPolicy.h"
@@ -100,6 +102,83 @@ void testNewLeaseResetsGatewayProof()
     assert(!state.provenReachable);
     assert(state.consecutiveFailures == 0);
 }
+
+/**
+ * The bridge's own disconnect (WIFI_REASON_ASSOC_LEAVE, emitted by every reconnect attempt) is a local leave,
+ * not a rejected login, so a reconnect loop against a missing AP cannot raise the authentication fault.
+ */
+void testOwnDisconnectIsNotAnAuthenticationFailure()
+{
+    using WiFiReconnectPolicy::DisconnectClass;
+    assert(WiFiReconnectPolicy::classifyDisconnect(8) == DisconnectClass::LocalLeave);
+}
+
+/** Rejected logins and failed key handshakes are authentication failures. */
+void testCredentialFailuresAreAuthenticationFailures()
+{
+    using WiFiReconnectPolicy::DisconnectClass;
+    for (const uint8_t reason : {2, 15, 23, 202, 204, 205})
+    {
+        assert(WiFiReconnectPolicy::classifyDisconnect(reason) == DisconnectClass::Authentication);
+    }
+}
+
+/** Lost beacons, a missing AP, refused or expired associations, and unknown reasons are link faults. */
+void testOtherReasonsAreLinkFailures()
+{
+    using WiFiReconnectPolicy::DisconnectClass;
+    for (const uint8_t reason : {0, 1, 3, 4, 7, 200, 201, 203, 255})
+    {
+        assert(WiFiReconnectPolicy::classifyDisconnect(reason) == DisconnectClass::Link);
+    }
+}
+
+/** The station counts as online only when the driver reports an association and an IPv4 address. */
+void testStationOnlineNeedsAssociationAndAddress()
+{
+    assert(WiFiReconnectPolicy::isStationOnline(true, true));
+    assert(!WiFiReconnectPolicy::isStationOnline(true, false));  // associated, DHCP not finished or lease lost
+    assert(!WiFiReconnectPolicy::isStationOnline(false, true));  // static address kept while disconnected
+    assert(!WiFiReconnectPolicy::isStationOnline(false, false));
+}
+
+/**
+ * After an access point deauthenticates an established connection, the driver reports the station
+ * offline. The pending reconnect must then start an attempt and must not be treated as complete, even
+ * though the Arduino status may still read WL_CONNECTED; the policy takes no such status.
+ */
+void testPendingReconnectRetriesWhileDriverReportsOffline()
+{
+    using WiFiReconnectPolicy::PendingReconnectStep;
+    const bool attemptInFlight = false; // a fresh disconnect clears the attempt start time
+    const bool stationOnline = false;
+    assert(WiFiReconnectPolicy::pendingReconnectStep(attemptInFlight, stationOnline, true) ==
+           PendingReconnectStep::Retry);
+    assert(WiFiReconnectPolicy::pendingReconnectStep(attemptInFlight, stationOnline, false) ==
+           PendingReconnectStep::Hold);
+}
+
+/** An attempt in flight is left alone, and a pending reconnect completes only once the station is online. */
+void testPendingReconnectWaitsAndCompletes()
+{
+    using WiFiReconnectPolicy::PendingReconnectStep;
+    assert(WiFiReconnectPolicy::pendingReconnectStep(true, false, true) == PendingReconnectStep::Wait);
+    assert(WiFiReconnectPolicy::pendingReconnectStep(true, true, true) == PendingReconnectStep::Wait);
+    assert(WiFiReconnectPolicy::pendingReconnectStep(false, true, true) == PendingReconnectStep::Complete);
+    assert(WiFiReconnectPolicy::pendingReconnectStep(false, true, false) == PendingReconnectStep::Complete);
+}
+
+/**
+ * An offline station always gets a reconnect scheduled unless an attempt is in flight or retries are
+ * suppressed for onboarding, so it cannot rest offline with nothing pending.
+ */
+void testOfflineStationAlwaysGetsReconnectScheduled()
+{
+    assert(WiFiReconnectPolicy::shouldScheduleReconnect(false, false, false));
+    assert(!WiFiReconnectPolicy::shouldScheduleReconnect(true, false, false));
+    assert(!WiFiReconnectPolicy::shouldScheduleReconnect(false, true, false));
+    assert(!WiFiReconnectPolicy::shouldScheduleReconnect(false, false, true));
+}
 } // namespace
 
 /**
@@ -118,6 +197,13 @@ int main()
     testGatewayBecomesStaleAfterThreeProvenFailures();
     testGatewaySuccessClearsFailureStreak();
     testNewLeaseResetsGatewayProof();
+    testOwnDisconnectIsNotAnAuthenticationFailure();
+    testCredentialFailuresAreAuthenticationFailures();
+    testOtherReasonsAreLinkFailures();
+    testStationOnlineNeedsAssociationAndAddress();
+    testPendingReconnectRetriesWhileDriverReportsOffline();
+    testPendingReconnectWaitsAndCompletes();
+    testOfflineStationAlwaysGetsReconnectScheduled();
     std::cout << "wifi reconnect policy tests passed\n";
     return 0;
 }

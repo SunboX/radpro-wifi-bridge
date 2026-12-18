@@ -6,12 +6,23 @@
 
 #include "ConfigPortal/WiFiPortalService.h"
 #include "ConfigPortal/WiFiReconnectPolicy.h"
+#include "Network/WiFiOutageRecorder.h"
 #include "Runtime/StallRecorder.h"
 
 #include <Arduino.h>
 #include <algorithm>
 #include <cstring>
 #include <esp_wifi.h>
+
+// WiFiReconnectPolicy mirrors these ESP-IDF reason codes so it stays host-testable.
+static_assert(WiFiReconnectPolicy::kReasonAuthExpire == WIFI_REASON_AUTH_EXPIRE, "ESP-IDF reason code changed");
+static_assert(WiFiReconnectPolicy::kReasonAssocLeave == WIFI_REASON_ASSOC_LEAVE, "ESP-IDF reason code changed");
+static_assert(WiFiReconnectPolicy::kReason4WayHandshakeTimeout == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT,
+              "ESP-IDF reason code changed");
+static_assert(WiFiReconnectPolicy::kReason8021xAuthFailed == WIFI_REASON_802_1X_AUTH_FAILED, "ESP-IDF reason code changed");
+static_assert(WiFiReconnectPolicy::kReasonAuthFail == WIFI_REASON_AUTH_FAIL, "ESP-IDF reason code changed");
+static_assert(WiFiReconnectPolicy::kReasonHandshakeTimeout == WIFI_REASON_HANDSHAKE_TIMEOUT, "ESP-IDF reason code changed");
+static_assert(WiFiReconnectPolicy::kReasonConnectionFail == WIFI_REASON_CONNECTION_FAIL, "ESP-IDF reason code changed");
 
 void WiFiPortalService::handleWiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info)
 {
@@ -32,6 +43,11 @@ void WiFiPortalService::handleWiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info)
         led_.clearFault(FaultCode::WifiPortalStuck);
         led_.clearFault(FaultCode::PortalReconnectFailed);
         led_.clearFault(FaultCode::WifiAuthFailure);
+        WiFiOutage::Record outage{};
+        if (WiFiOutageRecorder::recovered(outage))
+        {
+            logOutage("Wi-Fi outage ended", outage);
+        }
         break;
     }
     case ARDUINO_EVENT_WIFI_AP_START:
@@ -133,21 +149,19 @@ void WiFiPortalService::handleWiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info)
             }
         }
         resetGatewayMonitor();
-        // Authentication and association failures point at credentials or the AP; everything else is
-        // reported as a DHCP/link fault.
-        switch (info.wifi_sta_disconnected.reason)
+        WiFiOutageRecorder::disconnected(info.wifi_sta_disconnected.reason);
+        // Rejected logins point at credentials or the AP; other link faults are reported as DHCP/link
+        // faults. The bridge's own disconnect (every reconnect attempt emits one) raises no fault, so the
+        // LED keeps showing the fault of the real attempt.
+        switch (WiFiReconnectPolicy::classifyDisconnect(info.wifi_sta_disconnected.reason))
         {
-        case WIFI_REASON_AUTH_EXPIRE:
-        case WIFI_REASON_AUTH_FAIL:
-        case WIFI_REASON_HANDSHAKE_TIMEOUT:
-        case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
-        case WIFI_REASON_ASSOC_EXPIRE:
-        case WIFI_REASON_ASSOC_LEAVE:
-        case WIFI_REASON_CONNECTION_FAIL:
+        case WiFiReconnectPolicy::DisconnectClass::Authentication:
             led_.activateFault(FaultCode::WifiAuthFailure);
             break;
-        default:
+        case WiFiReconnectPolicy::DisconnectClass::Link:
             led_.activateFault(FaultCode::WifiDhcpFailure);
+            break;
+        case WiFiReconnectPolicy::DisconnectClass::LocalLeave:
             break;
         }
         break;
@@ -318,13 +332,17 @@ void WiFiPortalService::attemptReconnect()
     lastReconnectAttemptMs_ = now == 0 ? 1 : now;
     waitingForIpSinceMs_ = lastReconnectAttemptMs_;
     log_.println("Wi-Fi reconnect pending; attempting to rejoin.");
+    WiFiOutageRecorder::reconnectAttempted();
 
     WiFiReconnectPolicy::StationMode mode = WiFiReconnectPolicy::reconnectMode(manager_.getConfigPortalActive());
     WiFi.mode(mode == WiFiReconnectPolicy::StationMode::ApAndStation ? WIFI_AP_STA : WIFI_STA);
 
-    if (WiFi.reconnect())
+    // Drop the previous attempt before starting a new one. Arduino-ESP32 3.x WiFi.reconnect() disconnects
+    // only an associated station. While the driver is still connecting, its esp_wifi_connect() then fails
+    // with ESP_ERR_WIFI_CONN, and a stuck attempt would never be replaced.
+    if (esp_wifi_disconnect() == ESP_OK && esp_wifi_connect() == ESP_OK)
     {
-        log_.println("Wi-Fi reconnect requested via reconnect().");
+        log_.println("Wi-Fi reconnect requested.");
         return;
     }
 
@@ -353,6 +371,27 @@ void WiFiPortalService::attemptReconnect()
         log_.println("Wi-Fi.begin() with stored credentials.");
         WiFi.begin();
     }
+}
+
+bool WiFiPortalService::stationOnline() const
+{
+    // Read the address first: it is a plain netif lookup, and an offline station then skips the driver call.
+    const bool hasIpv4Address = WiFi.localIP() != IPAddress(0, 0, 0, 0);
+    wifi_ap_record_t accessPoint;
+    // ESP-IDF 5.5.5 esp_wifi_sta_get_ap_info() returns ESP_ERR_WIFI_NOT_CONNECT while the station is not
+    // associated, independent of the status the Arduino layer derived from earlier events.
+    const bool associated = hasIpv4Address && esp_wifi_sta_get_ap_info(&accessPoint) == ESP_OK;
+    return WiFiReconnectPolicy::isStationOnline(associated, hasIpv4Address);
+}
+
+void WiFiPortalService::logOutage(const char *prefix, const WiFiOutage::Record &outage)
+{
+    char summary[WiFiOutage::kSummaryBufferSize];
+    WiFiOutage::formatSummary(outage, summary, sizeof(summary));
+    String line(prefix);
+    line += ' ';
+    line += summary;
+    log_.println(line);
 }
 
 void WiFiPortalService::resetGatewayMonitor(const IPAddress &gateway)

@@ -24,6 +24,7 @@
 #include "DeviceManager.h"
 #include "AppConfig/AppConfig.h"
 #include "ConfigPortal/WiFiPortalService.h"
+#include "Network/WiFiOutageRecorder.h"
 #include "Led/LedController.h"
 #include "Mqtt/MqttPublisher.h"
 #include "OpenSenseMap/OpenSenseMapPublisher.h"
@@ -228,6 +229,19 @@ void setup()
     else if (resetReason == ESP_RST_TASK_WDT || resetReason == ESP_RST_WDT)
     {
         ledController.activateFault(FaultCode::WatchdogReset);
+    }
+
+    // Restore the Wi-Fi outage history before Wi-Fi starts. An outage still open in NVS means the previous
+    // boot ended (reset or power loss) while the station was offline; log it because the RAM log is gone.
+    {
+        WiFiOutage::Record interrupted{};
+        if (WiFiOutageRecorder::begin(BridgePanicRecorder::currentBootId(), interrupted))
+        {
+            char summary[WiFiOutage::kSummaryBufferSize];
+            WiFiOutage::formatSummary(interrupted, summary, sizeof(summary));
+            DBG.print("Previous boot ended during a Wi-Fi outage, last saved ");
+            DBG.println(summary);
+        }
     }
 
     ledController.begin();

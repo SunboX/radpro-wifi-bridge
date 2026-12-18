@@ -7,6 +7,7 @@
 #include "ConfigPortal/WiFiPortalService.h"
 #include "ConfigPortal/WiFiPortalServiceInternal.h"
 #include "ConfigPortal/WiFiReconnectPolicy.h"
+#include "Network/WiFiOutageRecorder.h"
 
 #include <Arduino.h>
 #include <esp_wifi.h>
@@ -215,7 +216,9 @@ bool WiFiPortalService::connect(bool forcePortal)
 
 void WiFiPortalService::maintain()
 {
-    const bool connected = WiFi.status() == WL_CONNECTED;
+    WiFiOutageRecorder::service();
+    // The driver's state, not WiFi.status(): see WiFiReconnectPolicy::isStationOnline().
+    const bool connected = stationOnline();
     const unsigned long now = millis();
     bool configPortalActive = manager_.getConfigPortalActive();
     bool webPortalActive = manager_.getWebPortalActive();
@@ -293,9 +296,23 @@ void WiFiPortalService::maintain()
         log_.println(F("Wi-Fi connection attempt timed out while waiting for an IP address."));
     }
 
+    const bool retrySuppressed =
+        WiFiReconnectPolicy::shouldSuppressRetry(configPortalActive, onboarding, haveStoredCredentials);
+    const bool attemptInFlight = WiFiReconnectPolicy::isConnectionAttemptInFlight(now, waitingForIpSinceMs_);
+    // Sampled again: starting or stopping the web portal above can take long enough for the link to change.
+    const bool online = stationOnline();
+
+    // Nothing else reconnects the station (ESP-IDF never does, the Arduino auto-reconnect is disabled in
+    // begin()), so an offline station must never rest without a pending reconnect.
+    if (!pendingReconnect_ && WiFiReconnectPolicy::shouldScheduleReconnect(online, attemptInFlight, retrySuppressed))
+    {
+        pendingReconnect_ = true;
+        log_.println(F("Wi-Fi station offline with no reconnect pending; scheduling one."));
+    }
+
     if (pendingReconnect_)
     {
-        if (WiFiReconnectPolicy::shouldSuppressRetry(configPortalActive, onboarding, haveStoredCredentials))
+        if (retrySuppressed)
         {
             pendingReconnect_ = false;
             lastReconnectAttemptMs_ = 0;
@@ -304,13 +321,13 @@ void WiFiPortalService::maintain()
         }
         else
         {
-            wl_status_t status = WiFi.status();
-            if (WiFiReconnectPolicy::isConnectionAttemptInFlight(now, waitingForIpSinceMs_))
+            switch (WiFiReconnectPolicy::pendingReconnectStep(
+                attemptInFlight, online, WiFiReconnectPolicy::isRetryDue(now, lastReconnectAttemptMs_)))
             {
+            case WiFiReconnectPolicy::PendingReconnectStep::Wait:
                 // Association/reconnect is in progress. Give DHCP time to emit GOT_IP.
-            }
-            else if (status == WL_CONNECTED)
-            {
+                break;
+            case WiFiReconnectPolicy::PendingReconnectStep::Complete:
                 pendingReconnect_ = false;
                 lastReconnectAttemptMs_ = 0;
                 waitingForIpSinceMs_ = 0;
@@ -318,17 +335,14 @@ void WiFiPortalService::maintain()
                 logStatusIfNeeded();
                 log_.println("Wi-Fi reconnect complete.");
                 led_.clearFault(FaultCode::PortalReconnectFailed);
-            }
-            else
-            {
-                if (WiFiReconnectPolicy::isRetryDue(now, lastReconnectAttemptMs_))
-                {
-                    attemptReconnect();
-                    if (WiFi.status() != WL_CONNECTED)
-                    {
-                        led_.activateFault(FaultCode::PortalReconnectFailed);
-                    }
-                }
+                break;
+            case WiFiReconnectPolicy::PendingReconnectStep::Retry:
+                attemptReconnect();
+                // The attempt only starts here; its result arrives through handleWiFiEvent().
+                led_.activateFault(FaultCode::PortalReconnectFailed);
+                break;
+            case WiFiReconnectPolicy::PendingReconnectStep::Hold:
+                break;
             }
         }
     }

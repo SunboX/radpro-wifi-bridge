@@ -19,6 +19,55 @@ constexpr unsigned long kDhcpTimeoutMs = 10000;          ///< Time allowed from 
 constexpr unsigned long kGatewayProbeIntervalMs = 30000; ///< Time between gateway ping probes while connected.
 constexpr uint8_t kGatewayFailureThreshold = 3;          ///< Consecutive failed probes that mark the link stale.
 
+// ESP-IDF 5.5.5 `wifi_err_reason_t` values (esp_wifi_types_generic.h) used by classifyDisconnect(). Mirrored here so
+// the policy stays host-compilable; WiFiPortalServiceConnection.cpp static_asserts them against the real enum.
+constexpr uint8_t kReasonAuthExpire = 2;            ///< WIFI_REASON_AUTH_EXPIRE
+constexpr uint8_t kReasonAssocLeave = 8;            ///< WIFI_REASON_ASSOC_LEAVE
+constexpr uint8_t kReason4WayHandshakeTimeout = 15; ///< WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT
+constexpr uint8_t kReason8021xAuthFailed = 23;      ///< WIFI_REASON_802_1X_AUTH_FAILED
+constexpr uint8_t kReasonAuthFail = 202;            ///< WIFI_REASON_AUTH_FAIL
+constexpr uint8_t kReasonHandshakeTimeout = 204;    ///< WIFI_REASON_HANDSHAKE_TIMEOUT
+constexpr uint8_t kReasonConnectionFail = 205;      ///< WIFI_REASON_CONNECTION_FAIL
+
+/** What a station disconnect event says about the link. */
+enum class DisconnectClass : uint8_t
+{
+    LocalLeave,     ///< The bridge left the AP itself with esp_wifi_disconnect().
+    Authentication, ///< The AP rejected authentication or the key handshake failed.
+    Link            ///< Lost beacons, AP not found, association refused, or any other link fault.
+};
+
+/**
+ * Classifies a station disconnect reason.
+ *
+ * ESP-IDF reports WIFI_REASON_ASSOC_LEAVE when the station itself calls esp_wifi_disconnect() (ESP-IDF
+ * Wi-Fi guide, "Wi-Fi Reason Code"). WiFiPortalService::attemptReconnect() calls
+ * esp_wifi_disconnect() before esp_wifi_connect(), so a reconnect attempt can emit this reason. It is not
+ * evidence of a rejected login and must not raise the authentication fault. Inactivity timeouts
+ * (WIFI_REASON_ASSOC_EXPIRE) are link faults for the same reason.
+ *
+ * @param reason ESP-IDF `wifi_err_reason_t` value from the disconnect event (0-255).
+ * @return LocalLeave for the bridge's own disconnects, Authentication for credential and key-handshake
+ *         failures, Link for everything else.
+ */
+inline DisconnectClass classifyDisconnect(uint8_t reason)
+{
+    switch (reason)
+    {
+    case kReasonAssocLeave:
+        return DisconnectClass::LocalLeave;
+    case kReasonAuthExpire:
+    case kReason4WayHandshakeTimeout:
+    case kReason8021xAuthFailed:
+    case kReasonAuthFail:
+    case kReasonHandshakeTimeout:
+    case kReasonConnectionFail:
+        return DisconnectClass::Authentication;
+    default:
+        return DisconnectClass::Link;
+    }
+}
+
 /** Wi-Fi mode to use for a reconnect attempt. */
 enum class StationMode
 {
@@ -64,6 +113,72 @@ inline bool shouldSuppressRetry(bool configPortalActive, bool onboarding, bool h
 inline bool isRetryDue(unsigned long now, unsigned long lastAttemptMs, unsigned long intervalMs = kRetryIntervalMs)
 {
     return lastAttemptMs == 0 || now - lastAttemptMs >= intervalMs;
+}
+
+/**
+ * Decides whether the station is online from the Wi-Fi driver's own state.
+ *
+ * The reconnect state machine must not use Arduino `WiFi.status()` for this. Arduino-ESP32 3.3.12
+ * `STAClass::_onStaArduinoEvent()` leaves the status unchanged for WIFI_REASON_AUTH_EXPIRE. When an
+ * access point deauthenticates an established connection with that reason, the status stays WL_CONNECTED
+ * until IP_EVENT_STA_LOST_IP arrives 120 s later (CONFIG_ESP_NETIF_IP_LOST_TIMER_INTERVAL). A state machine
+ * that trusts it treats its pending reconnect as complete and never calls esp_wifi_connect() again.
+ *
+ * @param associated true if esp_wifi_sta_get_ap_info() reports an associated access point.
+ * @param hasIpv4Address true if the station interface has a non-zero IPv4 address.
+ * @return true only when the station is associated and has an address.
+ */
+inline bool isStationOnline(bool associated, bool hasIpv4Address)
+{
+    return associated && hasIpv4Address;
+}
+
+/**
+ * Decides whether a reconnect must be scheduled although none is pending.
+ *
+ * ESP-IDF never reconnects a station by itself and the bridge disables the Arduino auto-reconnect, so an
+ * offline station without a pending reconnect would stay offline. This keeps that state from persisting,
+ * whichever path cleared the pending flag.
+ *
+ * @param stationOnline Result of isStationOnline().
+ * @param attemptInFlight true while a connection attempt is younger than the DHCP timeout.
+ * @param retrySuppressed Result of shouldSuppressRetry().
+ * @return true if the station is offline, no attempt is in flight, and retries are allowed.
+ */
+inline bool shouldScheduleReconnect(bool stationOnline, bool attemptInFlight, bool retrySuppressed)
+{
+    return !stationOnline && !attemptInFlight && !retrySuppressed;
+}
+
+/** Next step for a pending reconnect. */
+enum class PendingReconnectStep : uint8_t
+{
+    Wait,     ///< An attempt is in flight; give association and DHCP time to finish.
+    Complete, ///< The station is online; clear the pending reconnect.
+    Retry,    ///< Start a reconnect attempt now.
+    Hold      ///< Offline, but the retry interval has not elapsed yet.
+};
+
+/**
+ * Chooses the next step for a pending reconnect.
+ *
+ * @param attemptInFlight true while a connection attempt is younger than the DHCP timeout.
+ * @param stationOnline Result of isStationOnline(); never the Arduino `WiFi.status()`.
+ * @param retryDue Result of isRetryDue().
+ * @return Wait while an attempt is in flight, Complete once the station is online, otherwise Retry when
+ *         the retry interval elapsed and Hold when it did not.
+ */
+inline PendingReconnectStep pendingReconnectStep(bool attemptInFlight, bool stationOnline, bool retryDue)
+{
+    if (attemptInFlight)
+    {
+        return PendingReconnectStep::Wait;
+    }
+    if (stationOnline)
+    {
+        return PendingReconnectStep::Complete;
+    }
+    return retryDue ? PendingReconnectStep::Retry : PendingReconnectStep::Hold;
 }
 
 /**
