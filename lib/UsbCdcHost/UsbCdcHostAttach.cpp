@@ -193,8 +193,8 @@ void UsbCdcHost::cdcTask()
         {
             // A detector that enumerates in the middle of a blind pass misses the
             // vendor driver attempt and lands on the generic CDC fallback (issue #27:
-            // CH340 on cold boot). ESP-IDF 4.4.7 adds a device to the host's address
-            // list only in usbh_hub_enum_done(), so a listed device is fully enumerated
+            // CH340 on cold boot). ESP-IDF 5.5.5 usbh_devs_addr_list_fill() lists only
+            // configured devices without an enumeration lock, so a listed device is ready
             // and the vendor driver's open finds it on the first try.
             uint16_t enumeratedVid = 0;
             uint16_t enumeratedPid = 0;
@@ -473,7 +473,7 @@ bool UsbCdcHost::enumeratedDevice(uint16_t &vid, uint16_t &pid) const
     pid = 0;
     uint8_t address = 0;
     int count = 0;
-    // usb_host_device_addr_list_fill() (ESP-IDF 4.4) fills at most list_len
+    // usb_host_device_addr_list_fill() (ESP-IDF 5.5) fills at most list_len
     // addresses and returns that count, so count is 0 or 1 and `address` is
     // the device to identify.
     const bool ok = usb_host_device_addr_list_fill(sizeof(address), &address, &count) == ESP_OK;
@@ -609,7 +609,7 @@ void UsbCdcHost::DbgClientCb(const usb_host_client_event_msg_t *evt, void *arg)
         break;
     }
     case USB_HOST_CLIENT_EVENT_DEV_GONE:
-        // IDF 4.4.x: no dev_addr field here; keep it simple and portable
+        // The event carries only the device handle, not the address or VID/PID.
         ESP_LOGI(TAG, "DEV GONE");
         self->observed_device_ready_ms_ = 0;
         self->emitDebugLine("USB diag: observed device gone");

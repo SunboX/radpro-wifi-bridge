@@ -65,7 +65,7 @@ public:
      *
      * Does nothing while paused. An upload blocks for DNS (at most 15 s), the
      * TCP connect (15 s socket timeout), for HTTPS the TLS handshake
-     * (framework default, 120 s in Arduino-ESP32 2.x), at most 15 s for the
+     * (framework default, 120 s in Arduino-ESP32 3.x), at most 15 s for the
      * status line, and up to 1.5 s for the response body.
      */
     void loop();

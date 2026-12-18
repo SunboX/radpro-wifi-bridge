@@ -7,6 +7,7 @@
 #include "ConfigPortal/WiFiPortalService.h"
 #include "ConfigPortal/PortalSecurity.h"
 #include "ConfigPortal/WiFiPortalServiceInternal.h"
+#include "Network/ClientTimeout.h"
 #include "OpenRadiation/OpenRadiationMeasurementMetadata.h"
 #include "OpenRadiation/OpenRadiationPayload.h"
 #include "OpenRadiation/OpenRadiationPortalLinks.h"
@@ -526,7 +527,7 @@ void WiFiPortalService::handleOpenRadiationLatest()
     }
 
     WiFiClientSecure client;
-    client.setTimeout(15); // seconds (Arduino-ESP32 2.x WiFiClient/WiFiClientSecure::setTimeout)
+    ClientTimeout::apply(client, 15000);
     client.setInsecure();
 
     if (!client.connect(OpenRadiationProtocol::kRequestHost, 443))

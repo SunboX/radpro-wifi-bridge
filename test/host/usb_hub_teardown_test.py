@@ -37,12 +37,12 @@ harness = r'''
 #include <cassert>
 #include <cstddef>
 using esp_err_t=int;
-constexpr int ESP_OK=0, ESP_ERR_INVALID_STATE=1, HUB_DRIVER_STATE_INSTALLED=0;
+constexpr int ESP_OK=0, ESP_ERR_INVALID_STATE=1, ROOT_PORT_STATE_NOT_POWERED=0;
 #define HUB_DRIVER_ENTER_CRITICAL() ((void)0)
 #define HUB_DRIVER_EXIT_CRITICAL() ((void)0)
 #define HUB_DRIVER_CHECK_FROM_CRIT(c,e) do { if(!(c)) return e; } while(0)
 #define ESP_ERROR_CHECK(c) do { int r=(c); if(r) return r; } while(0)
-struct Hub { struct { int driver_state=0; } dynamic; struct { int root_port_hdl=1; } constant; struct { struct { int urb=1; } enum_ctrl; } single_thread; };
+struct Hub { struct { int root_port_state=ROOT_PORT_STATE_NOT_POWERED; } dynamic; struct { int root_port_hdl=1; } constant; };
 using hub_driver_t=Hub;
 static Hub hub, *p_hub_driver_obj=&hub;
 static bool interruptsDisabled=false, freed=false;
@@ -52,8 +52,7 @@ int hcd_port_deinit(int) {
     assert(p_hub_driver_obj->constant.root_port_hdl==1);
     interruptsDisabled=true; return 0;
 }
-void urb_free(int) { assert(interruptsDisabled && !p_hub_driver_obj); }
-void heap_caps_free(Hub *) { assert(interruptsDisabled); freed=true; }
+void heap_caps_free(Hub *) { assert(interruptsDisabled && !p_hub_driver_obj); freed=true; }
 METHOD
 int main() {
     int result=hub_uninstall();

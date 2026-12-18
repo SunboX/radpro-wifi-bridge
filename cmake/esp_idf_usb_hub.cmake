@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 André Fiedler
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# IDF 4.4.7 clears the hub pointer before hcd_port_deinit disables the ISR.
+# ESP-IDF 5.5.5 clears the hub pointer before hcd_port_deinit disables the ISR.
 # A root-port interrupt in that window dereferences NULL. Keep the hub alive
 # until interrupts are disabled. The host also tears down on its install core.
 idf_component_get_property(usb_target usb COMPONENT_LIB)
@@ -13,8 +13,12 @@ foreach(source IN LISTS usb_sources)
     if(source_path MATCHES "/components/usb/hub\\.c$")
         set(hub_found TRUE)
         file(READ "${source_path}" original)
-        set(before "    hub_driver_t *hub_driver_obj = p_hub_driver_obj;\n    p_hub_driver_obj = NULL;\n    HUB_DRIVER_EXIT_CRITICAL();\n\n    ESP_ERROR_CHECK(hcd_port_deinit(hub_driver_obj->constant.root_port_hdl));")
-        set(after "    hub_driver_t *hub_driver_obj = p_hub_driver_obj;\n    HUB_DRIVER_EXIT_CRITICAL();\n\n    ESP_ERROR_CHECK(hcd_port_deinit(hub_driver_obj->constant.root_port_hdl));\n    HUB_DRIVER_ENTER_CRITICAL();\n    p_hub_driver_obj = NULL;\n    HUB_DRIVER_EXIT_CRITICAL();")
+        # The external-hub block between the two edits is compiled only with
+        # CONFIG_USB_HOST_HUBS_SUPPORTED and stays as it is.
+        set(hubs "#if ENABLE_USB_HUBS\n    ESP_ERROR_CHECK(ext_hub_uninstall());\n    ESP_ERROR_CHECK(ext_port_uninstall());\n#endif // ENABLE_USB_HUBS\n\n")
+        set(deinit "    ESP_ERROR_CHECK(hcd_port_deinit(hub_driver_obj->constant.root_port_hdl));\n")
+        set(before "    hub_driver_t *hub_driver_obj = p_hub_driver_obj;\n    p_hub_driver_obj = NULL;\n    HUB_DRIVER_EXIT_CRITICAL();\n\n${hubs}${deinit}")
+        set(after "    hub_driver_t *hub_driver_obj = p_hub_driver_obj;\n    HUB_DRIVER_EXIT_CRITICAL();\n\n${hubs}${deinit}    HUB_DRIVER_ENTER_CRITICAL();\n    p_hub_driver_obj = NULL;\n    HUB_DRIVER_EXIT_CRITICAL();\n")
         string(FIND "${original}" "${before}" patch_position)
         if(patch_position EQUAL -1)
             message(FATAL_ERROR "ESP-IDF USB hub changed; review the interrupt teardown compatibility patch")

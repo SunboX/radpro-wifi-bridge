@@ -752,13 +752,13 @@ public:
  * 2^32 like the real millis(). Wraparound tests must use 32-bit values in the code under test.
  */
 inline unsigned long g_test_millis = 0;
-/** Pin passed to the last neopixelWrite() call. */
+/** Pin passed to the last rgbLedWrite() call. */
 inline uint8_t g_neopixel_pin = 0;
-/** Red channel passed to the last neopixelWrite() call. */
+/** Red channel passed to the last rgbLedWrite() call. */
 inline uint8_t g_neopixel_r = 0;
-/** Green channel passed to the last neopixelWrite() call. */
+/** Green channel passed to the last rgbLedWrite() call. */
 inline uint8_t g_neopixel_g = 0;
-/** Blue channel passed to the last neopixelWrite() call. */
+/** Blue channel passed to the last rgbLedWrite() call. */
 inline uint8_t g_neopixel_b = 0;
 
 /**
@@ -804,7 +804,7 @@ inline void yield()
 }
 
 /**
- * Stands in for the Arduino-ESP32 `neopixelWrite()` (RGB LED driver).
+ * Stands in for the Arduino-ESP32 `rgbLedWrite()` (RGB LED driver).
  *
  * Records the arguments in the g_neopixel_* globals instead of driving the LED.
  * @param pin GPIO number of the LED.
@@ -812,7 +812,7 @@ inline void yield()
  * @param g Green brightness 0-255.
  * @param b Blue brightness 0-255.
  */
-inline void neopixelWrite(uint8_t pin, uint8_t r, uint8_t g, uint8_t b)
+inline void rgbLedWrite(uint8_t pin, uint8_t r, uint8_t g, uint8_t b)
 {
     g_neopixel_pin = pin;
     g_neopixel_r = r;

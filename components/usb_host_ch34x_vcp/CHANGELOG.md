@@ -1,3 +1,9 @@
+## 2.2.1
+- Fix DTR/RTS polarity for CH34x
+
+## 2.2.0
+- Added PID autodetection
+
 ## 2.1.0
 - Added C API
 

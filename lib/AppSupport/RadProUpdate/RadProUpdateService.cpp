@@ -144,21 +144,27 @@ bool RadProUpdateService::validateImage(String &error)
     }
     mbedtls_sha256_context context;
     mbedtls_sha256_init(&context);
-    mbedtls_sha256_starts_ret(&context, 0);
-    uint8_t buffer[1024], digest[32];
+    // Second argument 0 selects SHA-256 (1 would be SHA-224).
+    bool hashed = mbedtls_sha256_starts(&context, 0) == 0;
+    uint8_t buffer[1024], digest[32] = {};
     size_t count = 0;
-    while (count < image_->size)
+    while (hashed && count < image_->size)
     {
         const size_t n = file.read(buffer, std::min(sizeof(buffer), image_->size - count));
         if (!n)
         {
             break;
         }
-        mbedtls_sha256_update_ret(&context, buffer, n);
+        hashed = mbedtls_sha256_update(&context, buffer, n) == 0;
         count += n;
     }
-    mbedtls_sha256_finish_ret(&context, digest);
+    hashed = hashed && mbedtls_sha256_finish(&context, digest) == 0;
     mbedtls_sha256_free(&context);
+    if (!hashed)
+    {
+        error = "Could not calculate the firmware checksum.";
+        return false;
+    }
     char hex[65];
     for (size_t i = 0; i < 32; ++i)
     {

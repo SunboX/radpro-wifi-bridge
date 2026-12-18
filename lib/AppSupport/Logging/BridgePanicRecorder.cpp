@@ -6,7 +6,7 @@
 #include "Logging/PanicCaptureBuffer.h"
 #include <Preferences.h>
 #include <ArduinoJson.h>
-#include <esp_ota_ops.h>
+#include <esp_app_desc.h>
 #include <esp_system.h>
 #include <esp_attr.h>
 #include <cstring>
@@ -49,7 +49,7 @@ void seedCurrentImage()
 {
     PanicCaptureBuffer::reset(retained);
     retained.bootId = bootId;
-    const auto *desc = esp_ota_get_app_description();
+    const auto *desc = esp_app_get_description();
     constexpr char hex[] = "0123456789abcdef";
     for (size_t n = 0; n < 32; ++n)
     {

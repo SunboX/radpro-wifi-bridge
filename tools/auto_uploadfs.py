@@ -97,23 +97,22 @@ def upload_filesystem(source, target, env):
     if not upload_port:
         raise RuntimeError("[auto_uploadfs] Unable to determine upload port for LittleFS image")
 
-    python_exe = env.subst("$PYTHONEXE").strip('"') or sys.executable
-    platform = env.PioPlatform()
-    esptool_dir = platform.get_package_dir("tool-esptoolpy")
+    # Platform 8.x ships esptool 5 as a standalone executable in tool-esptool. Its
+    # command and option names use dashes instead of underscores.
+    esptool_dir = env.PioPlatform().get_package_dir("tool-esptool")
     if not esptool_dir:
-        raise RuntimeError("Unable to locate esptool.py package")
-    esptool_path = Path(esptool_dir) / "esptool.py"
+        raise RuntimeError("Unable to locate the tool-esptool package")
+    esptool_path = Path(esptool_dir) / ("esptool.exe" if sys.platform == "win32" else "esptool")
 
     board_config = env.BoardConfig()
-    before_reset = board_config.get("upload.before_reset", "default_reset")
-    after_reset = board_config.get("upload.after_reset", "hard_reset")
+    before_reset = board_config.get("upload.before_reset", "default-reset")
+    after_reset = board_config.get("upload.after_reset", "hard-reset")
     chip = board_config.get("build.mcu", "esp32")
     flash_mode = env.subst("${__get_board_flash_mode(__env__)}").strip('"')
     flash_freq = env.subst("${__get_board_f_image(__env__)}").strip('"')
     upload_speed = (env.subst("$UPLOAD_SPEED") or "921600").strip('"')
 
     cmd = [
-        python_exe,
         str(esptool_path),
         "--chip",
         chip,
@@ -125,13 +124,13 @@ def upload_filesystem(source, target, env):
         before_reset,
         "--after",
         after_reset,
-        "write_flash",
+        "write-flash",
         "-z",
-        "--flash_mode",
+        "--flash-mode",
         flash_mode,
-        "--flash_freq",
+        "--flash-freq",
         flash_freq,
-        "--flash_size",
+        "--flash-size",
         "detect",
         hex(fs_partition["offset"]),
         str(image_path),

@@ -55,7 +55,7 @@ public:
      *
      * An upload blocks for DNS (at most 15 s), the TCP connect (15 s
      * socket timeout), the TLS handshake (framework default, 120 s in
-     * Arduino-ESP32 2.x), at most 15 s for the status line and, on failure,
+     * Arduino-ESP32 3.x), at most 15 s for the status line and, on failure,
      * up to 1.5 s for the error body. Uploads are spaced at least 60 s
      * apart; failures back off for 120 s.
      */

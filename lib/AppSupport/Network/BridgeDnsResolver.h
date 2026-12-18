@@ -5,11 +5,11 @@
 #include <cstdint>
 
 /**
- * Bounded, thread-safe host name resolution for Arduino's WiFiGenericClass.
+ * Bounded, thread-safe host name resolution for Arduino's NetworkManager.
  *
  * A worker task resolves one name at a time through lwip_getaddrinfo(), which
  * runs DNS on tcpip_thread and owns its callback storage. Callers wait at most
- * 15000 ms. The build patches WiFiGenericClass::hostByName() to call
+ * 15000 ms. The build patches NetworkManager::hostByName() to call
  * radpro_resolve_hostname() (see cmake/arduino_dns.cmake).
  */
 namespace BridgeDnsResolver
@@ -53,7 +53,7 @@ Snapshot snapshot();
 /**
  * Resolves a host name to an IPv4 address with a bounded wait.
  *
- * Called by the patched WiFiGenericClass::hostByName() from any task. Callers
+ * Called by the patched NetworkManager::hostByName() from any task. Callers
  * are serialized; one waits up to 15000 ms for another caller, then up to
  * 15000 ms for its own lookup. On the service task the begin() callback runs
  * during the wait; other tasks sleep in 10 ms steps.

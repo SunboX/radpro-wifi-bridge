@@ -9,6 +9,7 @@
 #include "ConfigPortal/WiFiPortalService.h"
 #include <WebServer.h>
 #include "Led/LedController.h"
+#include "Network/ClientTimeout.h"
 #include "Publishing/HttpPublishResponse.h"
 #include "Radmon/RadmonLogRedaction.h"
 #include "Radmon/RadmonPortalLinks.h"
@@ -205,7 +206,7 @@ void RadmonPublisher::syncHealthState()
 bool RadmonPublisher::sendRequest(const String &query)
 {
     WiFiClient client;
-    client.setTimeout(10);
+    ClientTimeout::apply(client, 10000);
     if (!client.connect(kHost, kPort))
     {
         log_.println("Radmon: connect failed.");

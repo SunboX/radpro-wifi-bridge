@@ -1,12 +1,11 @@
-dependencies:
-  espressif/usb_host_cdc_acm:
-    public: true
-    version: '>=1.0.4,<3.0.0'
-  idf: '>=4.4'
+# Local change: upstream declares espressif/usb_host_cdc_acm ('>=1.0.4,<3.0.0') here. The bridge
+# vendors a patched copy, required in CMakeLists.txt, so that the component manager does not
+# write the absolute path of this checkout into dependencies.lock.
 description: USB Host Virtual COM Port Service
+issues: https://github.com/espressif/esp-usb/issues
 repository: git://github.com/espressif/esp-usb.git
 repository_info:
-  commit_sha: e4817e2e9aa456e86c0037739ce087571a9242ec
+  commit_sha: f5c960068e3fbf6ffced91ef002fe729eca3e514
   path: host/class/cdc/usb_host_vcp
 url: https://github.com/espressif/esp-usb/tree/master/host/class/cdc/usb_host_vcp
-version: 1.3.0
+version: 1.0.0~6

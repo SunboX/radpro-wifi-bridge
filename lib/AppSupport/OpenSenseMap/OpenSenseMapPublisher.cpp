@@ -8,6 +8,7 @@
 #include "OpenSenseMap/OpenSenseMapRequest.h"
 #include "OpenSenseMap/OpenSenseMapPortalLinks.h"
 #include "ConfigPortal/PortalSecurity.h"
+#include "Network/ClientTimeout.h"
 #include "Publishing/HttpPublishResponse.h"
 #include <WiFi.h>
 #include <ArduinoJson.h>
@@ -439,9 +440,9 @@ bool OpenSenseMapPublisher::sendPayload(const JsonDocument &payload)
 {
     auto &client = client_;
     client.stop();
-    // Arduino-ESP32 WiFiClientSecure takes both timeouts in seconds; see
-    // docs/wifi-recovery.md for the 3 s socket / 5 s handshake limits.
-    client.setTimeout(3);
+    // 3 s per socket operation, 5 s for the TLS handshake (docs/wifi-recovery.md).
+    // setHandshakeTimeout() still takes seconds in Arduino-ESP32 3.x.
+    ClientTimeout::apply(client, 3000);
     client.setHandshakeTimeout(5);
     client.setCACert(kOpenSenseMapRootCa);
 

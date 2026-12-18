@@ -5,6 +5,7 @@
 #include "BridgeInfoPage.h"
 #include <ArduinoJson.h>
 #include <LittleFS.h>
+#include "DeviceInfo/ChipRevision.h"
 #include "Network/BridgeDnsResolver.h"
 #include "Runtime/StallRecorder.h"
 
@@ -52,7 +53,9 @@ void BridgeInfoPage::handleJson(WiFiManager *manager)
 String BridgeInfoPage::collectJson() const
 {
     JsonDocument doc;
-    doc["chipRevision"] = ESP.getChipRevision();
+    char chipRevision[ChipRevision::kTextSize];
+    ChipRevision::format(ESP.getChipRevision(), chipRevision);
+    doc["chipRevision"] = chipRevision;
     doc["sdkVersion"] = ESP.getSdkVersion();
     doc["bridgeFirmware"] = BRIDGE_FIRMWARE_VERSION;
     doc["heapFree"] = ESP.getFreeHeap();

@@ -1,7 +1,8 @@
 idf_component_register(SRC_DIRS .
                        INCLUDE_DIRS .
-                       REQUIRES usb_host_cdc_acm unity esp_tinyusb
+                       REQUIRES unity esp_timer
                        WHOLE_ARCHIVE)
 
 # So we have access to private_include:
 target_include_directories(${COMPONENT_LIB} PRIVATE "../../")
+target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-missing-field-initializers)

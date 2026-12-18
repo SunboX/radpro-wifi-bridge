@@ -18,7 +18,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <cstdlib>
-#include <esp_ota_ops.h>
+#include <esp_app_desc.h>
 #include <vector>
 
 void WiFiPortalService::attachParameters()
@@ -362,7 +362,7 @@ void WiFiPortalService::attachParameters()
             doc["hasLatestDose"] = samples.hasDose;
             doc["historyUsesHeap"] = false;
             char hash[65];
-            const auto *desc = esp_ota_get_app_description();
+            const auto *desc = esp_app_get_description();
             const char hex[] = "0123456789abcdef";
             for (size_t n = 0; n < 32; ++n)
             {

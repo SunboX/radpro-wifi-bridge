@@ -79,26 +79,45 @@ Connect the ESP32-S3 via USB, click **Install**, and follow the prompts—no loc
     - Native USB-OTG port → leave free for the RadPro sensor.
 4. Flash with `platformio run --target upload` (or `--target upload --target monitor` to auto-open the serial monitor).
 
-The pinned Arduino-ESP32 2.0.17 core needs a small socket compatibility fix.
-`cmake/arduino_wifi_client.cmake` generates a corrected `WiFiClient.cpp` inside the
-build directory. Both ESP-IDF and PlatformIO's WiFi library use that copy, without
-changing the installed framework. It prevents
-a failed cloud upload's leftover `errno` from disconnecting a healthy HTTP or
-MQTT socket. Genuine socket errors still disconnect normally. Revisit this patch
-when upgrading the core; an unexpected source change deliberately stops the build.
+The firmware uses PlatformIO's `platformio/espressif32` 8.0.0 with Arduino-ESP32 3.3.12
+on ESP-IDF 5.5.5. Four build-local patches in `cmake/` correct or extend that pinned
+framework. Each one writes a changed copy to `framework-patches/` inside the build
+directory, leaves the installed framework alone, and stops the build when the original
+source is not the reviewed version. Review all four when upgrading the platform.
 
-`cmake/arduino_http_headers.cmake` also patches the outer HTTP header reader.
-It yields while waiting for bytes and limits the complete request line and headers
-to three seconds and 8 KiB, so a slow sender cannot starve the task watchdog.
-Request bodies, including uploads, keep their existing parsing and timeouts.
+- `cmake/arduino_dns.cmake` replaces `NetworkManager::hostByName()`. The original blocks
+  the main loop until every DNS server and retry has been tried, and returns a non-zero
+  error code that its callers take for success. See
+  [docs/wifi-recovery.md](docs/wifi-recovery.md#dns-request-safety).
+- `cmake/arduino_webserver.cmake` frees the argument arrays of the last request when a
+  `WebServer` is destroyed. The original keeps them, and WiFiManager recreates its web
+  server after every Wi-Fi outage, so each outage cost about 200 bytes of heap.
+- `cmake/esp_idf_usb_hub.cmake` keeps the USB hub state alive until its root-port
+  interrupt is disabled during host teardown.
+- `cmake/esp_idf_panic_capture.cmake` copies the panic output to the crash recorder
+  (`/diagnostics/crash.json`).
 
-`cmake/esp_idf_usb_hub.cmake` keeps the pinned ESP-IDF 4.4.7 hub state alive
-until its root-port interrupt is disabled during host teardown. Like the Arduino
-patches, it generates a build-local copy and rejects unexpected framework changes.
+Two patches that Arduino-ESP32 2.0.17 needed are gone, because version 3.3.12 contains
+the fixes: a leftover `errno` no longer disconnects a healthy socket, and the web server
+limits request headers itself. `WEBSERVER_MAX_HEADER_WAIT` in `platformio.ini` sets that
+limit to three seconds for the request line and all headers together; a single line may
+have up to 4096 bytes. Host tests check both against the installed framework.
+
+PlatformIO compiles the Network and WebServer libraries a second time, outside the
+ESP-IDF build. `tools/arduino_framework_patches.py` substitutes the patched copies there as
+well and stops the build if one is missing.
+
+`tools/wifimanager_warnings.py` compiles WiFiManager 2.0.17 with format mismatches as
+warnings, because ESP-IDF 5 otherwise treats them as errors. The bridge's own code keeps
+the strict setting.
+
+`pio run` on its own builds only the LittleFS image. Use `pio run --target buildprog` for
+the firmware and `pio run --target buildfs` for the image. `--target upload` builds and
+flashes both.
 
 Run the host regression tests with `python3 tools/run_host_tests.py` after installing
-the PlatformIO dependencies. The socket test checks the actual core method before
-and after patching, including real-error handling and the framework-change guard.
+the PlatformIO dependencies. The framework tests run the installed core methods, for
+patched ones before and after patching, and check that changed sources are rejected.
 On macOS, pass `--sdk <path-to-MacOSX.sdk>` if the compiler needs an explicit SDK.
 
 ---

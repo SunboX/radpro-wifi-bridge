@@ -38,6 +38,17 @@ CONFIG_MBEDTLS_AES_USE_INTERRUPT=n
 CONFIG_MBEDTLS_USE_SW_AES=y
 CONFIG_MBEDTLS_USE_SW_SHA=y
 
-# Arduino-as-component requirement
+# Arduino-as-component requirements. The TLS client of Arduino-ESP32 3.x does not
+# compile without a pre-shared-key mode. It has to be set here and not as a
+# compiler define: the option changes the layout of mbedtls_ssl_config, so mbedTLS
+# itself and the Arduino client must be built with the same value.
 CONFIG_FREERTOS_HZ=1000
+CONFIG_MBEDTLS_PSK_MODES=y
+CONFIG_MBEDTLS_KEY_EXCHANGE_PSK=y
 CONFIG_COMPILER_CXX_EXCEPTIONS=y
+
+# ESP-IDF 5 places about 20 KB more code in internal RAM than 4.4, which shrinks the
+# heap on this board without PSRAM. Both options only move functions to flash that are
+# never called from an interrupt.
+CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH=y
+CONFIG_RINGBUF_PLACE_FUNCTIONS_INTO_FLASH=y

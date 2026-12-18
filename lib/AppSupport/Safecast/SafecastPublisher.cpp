@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <time.h>
 
+#include "Network/ClientTimeout.h"
 #include "Publishing/HttpPublishResponse.h"
 #include "Runtime/CooperativePump.h"
 #include "Safecast/SafecastLogRedaction.h"
@@ -450,14 +451,13 @@ SafecastPublisher::UploadResult SafecastPublisher::uploadMeasurement(const Safec
     if (resolved.endpoint.secure)
     {
         WiFiClientSecure client;
-        client.setTimeout(kResponseWaitMs / 1000);
+        ClientTimeout::apply(client, kResponseWaitMs);
         client.setInsecure();
         return sendRequest(client, resolved, payload, updateHealthState);
     }
 
     WiFiClient client;
-    // Arduino-ESP32 setTimeout() takes seconds and also bounds the TCP connect.
-    client.setTimeout(kResponseWaitMs / 1000);
+    ClientTimeout::apply(client, kResponseWaitMs);
     return sendRequest(client, resolved, payload, updateHealthState);
 }
 

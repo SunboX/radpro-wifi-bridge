@@ -64,7 +64,7 @@ enum class FaultCode : uint8_t
 };
 
 /**
- * Drives the onboard WS2812 RGB LED (`RGB_BUILTIN`) through neopixelWrite().
+ * Drives the onboard WS2812 RGB LED (`RGB_BUILTIN`) through rgbLedWrite().
  * Shows the highest-priority latched fault, otherwise the base mode with an
  * optional pulse. Faults auto-clear 120 s after their last activation.
  *

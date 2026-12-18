@@ -10,4 +10,5 @@
 .DS_Store
 
 build/
+managed_components/
 docs/superpowers/

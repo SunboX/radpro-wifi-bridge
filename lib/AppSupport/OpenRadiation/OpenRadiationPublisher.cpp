@@ -7,6 +7,7 @@
 #include "OpenRadiation/OpenRadiationPayload.h"
 #include "OpenRadiation/OpenRadiationMeasurementWindow.h"
 #include "OpenRadiation/OpenRadiationProtocol.h"
+#include "Network/ClientTimeout.h"
 
 #include <ArduinoJson.h>
 #include <WiFi.h>
@@ -318,7 +319,7 @@ bool OpenRadiationPublisher::buildPayload(String &outJson,
 bool OpenRadiationPublisher::sendPayload(const String &payload)
 {
     WiFiClientSecure client;
-    client.setTimeout(15);
+    ClientTimeout::apply(client, kResponseWaitMs);
     client.setInsecure();
 
     if (!client.connect(OpenRadiationProtocol::kSubmitHost, kPort))

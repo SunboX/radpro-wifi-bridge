@@ -1,14 +1,27 @@
 /*
- * SPDX-FileCopyrightText: 2015-2024 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2015-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #include <stdint.h>
 #include "sdkconfig.h"
+#include "unity.h"
 #include "tinyusb.h"
-#include "tusb_cdc_acm.h"
+#include "tinyusb_default_config.h"
+#include "tinyusb_cdc_acm.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/queue.h"
 
+#define DEV_EVT_QUEUE_LENGTH                5
+
+static QueueHandle_t dev_evt_queue = NULL;
+static StaticQueue_t s_queue_buf;
+static uint8_t ucQueueStorage[DEV_EVT_QUEUE_LENGTH * sizeof(tinyusb_event_t)];
+
+const char *CDC_DEV_TAG = "CDC device";
 static uint8_t buf[CONFIG_TINYUSB_CDC_RX_BUFSIZE + 1];
 static void tinyusb_cdc_rx_callback(int itf, cdcacm_event_t *event)
 {
@@ -27,7 +40,7 @@ static const tusb_desc_device_t cdc_device_descriptor = {
     .bDeviceSubClass = MISC_SUBCLASS_COMMON,
     .bDeviceProtocol = MISC_PROTOCOL_IAD,
     .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
-    .idVendor = USB_ESPRESSIF_VID,
+    .idVendor = TINYUSB_ESPRESSIF_VID,
     .idProduct = 0x4002,
     .bcdDevice = 0x0100,
     .iManufacturer = 0x01,
@@ -64,26 +77,53 @@ static const tusb_desc_device_qualifier_t device_qualifier = {
 
 #endif // TUD_OPT_HIGH_SPEED
 
-void run_usb_dual_cdc_device(void)
+/**
+ * @brief TinyUSB device events handler
+ *
+ * @param[in] event Device event
+ * @param[in] arg User arguments
+ */
+static void device_event_handler(tinyusb_event_t *event, void *arg)
 {
-    const tinyusb_config_t tusb_cfg = {
-        .device_descriptor = &cdc_device_descriptor,
-        .string_descriptor = NULL,
-        .string_descriptor_count = 0,
-        .external_phy = false,
+    switch (event->id) {
+    case TINYUSB_EVENT_ATTACHED:
+        ESP_LOGI(CDC_DEV_TAG, "TinyUSB event: Device attached");
+        break;
+    case TINYUSB_EVENT_DETACHED:
+        ESP_LOGI(CDC_DEV_TAG, "TinyUSB event: Device detached");
+        break;
+    case TINYUSB_EVENT_SUSPENDED:
+        ESP_LOGI(CDC_DEV_TAG, "TinyUSB event: Device suspended with remote wakeup %s",
+                 ((event->suspended.remote_wakeup) ? ("enabled") : ("disabled")));
+        break;
+    case TINYUSB_EVENT_RESUMED:
+        ESP_LOGI(CDC_DEV_TAG, "TinyUSB event: Device resumed");
+        break;
+    default:
+        break;
+    }
+
+    xQueueSend(dev_evt_queue, event, 0);
+}
+
+static void cdc_acm_mock_device_run(void)
+{
+    // Create static app message queue
+    dev_evt_queue = xQueueCreateStatic(DEV_EVT_QUEUE_LENGTH, sizeof(tinyusb_event_t), &(ucQueueStorage[0]), &s_queue_buf);
+    configASSERT(dev_evt_queue);
+
+    ESP_LOGI(CDC_DEV_TAG, "Initialization");
+    tinyusb_config_t tusb_cfg = TINYUSB_DEFAULT_CONFIG(device_event_handler);
+    tusb_cfg.descriptor.device = &cdc_device_descriptor;
+    tusb_cfg.descriptor.full_speed_config = cdc_fs_desc_configuration;
 #if (TUD_OPT_HIGH_SPEED)
-        .fs_configuration_descriptor = cdc_fs_desc_configuration,
-        .hs_configuration_descriptor = cdc_hs_desc_configuration,
-        .qualifier_descriptor = &device_qualifier,
-#else
-        .configuration_descriptor = cdc_fs_desc_configuration,
+    tusb_cfg.descriptor.qualifier = &device_qualifier;
+    tusb_cfg.descriptor.high_speed_config = cdc_hs_desc_configuration;
 #endif // TUD_OPT_HIGH_SPEED
-    };
 
     ESP_ERROR_CHECK(tinyusb_driver_install(&tusb_cfg));
 
     tinyusb_config_cdcacm_t amc_cfg = {
-        .usb_dev = TINYUSB_USBDEV_0,
         .cdc_port = TINYUSB_CDC_ACM_0,
         .callback_rx = &tinyusb_cdc_rx_callback,
         .callback_rx_wanted_char = NULL,
@@ -91,11 +131,244 @@ void run_usb_dual_cdc_device(void)
         .callback_line_coding_changed = NULL
     };
 
-    ESP_ERROR_CHECK(tusb_cdc_acm_init(&amc_cfg));
+    ESP_ERROR_CHECK(tinyusb_cdcacm_init(&amc_cfg));
 #if (CONFIG_TINYUSB_CDC_COUNT > 1)
     amc_cfg.cdc_port = TINYUSB_CDC_ACM_1;
-    ESP_ERROR_CHECK(tusb_cdc_acm_init(&amc_cfg));
+    ESP_ERROR_CHECK(tinyusb_cdcacm_init(&amc_cfg));
 #endif
 
     printf("USB initialization DONE\n");
+}
+
+/* Following test cases implement dual CDC-ACM USB device that can be used as mock device for CDC-ACM Host tests */
+
+/**
+ * @brief Run CDC-ACM Device with 2 interfaces in a loopback mode
+ */
+TEST_CASE("mock_dev_app_dual_iface", "[cdc_acm_mock_dev][dual_iface][ignore]")
+{
+    cdc_acm_mock_device_run();
+
+    while (1) {
+        vTaskDelay(10);
+    }
+}
+
+/**
+ * @brief Do a connection/disconnection delay
+ *
+ * @param[in] delay_ms Delay in ms
+ */
+static void dconn_conn_delay(size_t delay_ms)
+{
+    if (delay_ms > 0) {
+        vTaskDelay(pdMS_TO_TICKS(delay_ms));
+    }
+}
+
+/**
+ * @brief Run CDC-ACM Device with 2 interfaces in a loopback mode
+ *
+ * Device performs sudden disconnect followed by a connect upon receiving Suspend callback
+ *
+ * @param[in] dconn_delay_ms Delay in ms before disconnecting the port
+ * @param[in] conn_delay_ms Delay in ms before connecting the port back
+ */
+static void device_suspend_common(size_t dconn_delay_ms, size_t conn_delay_ms)
+{
+    cdc_acm_mock_device_run();
+    tinyusb_event_id_t mask_event = UINT32_MAX;
+
+    while (1) {
+        tinyusb_event_t dev_event;
+        if (xQueueReceive(dev_evt_queue, &dev_event, portMAX_DELAY)) {
+
+            if (mask_event == dev_event.id) {
+                ESP_LOGI(CDC_DEV_TAG, "Event %d masked", dev_event.id);
+                mask_event = UINT32_MAX;    // Refresh masked event, allowing the device test app to handle further events without hard reset
+                continue;
+            }
+
+            switch (dev_event.id) {
+            case TINYUSB_EVENT_SUSPENDED:
+
+                // Optional delay before disconnection (depends on the test case whether sudden disconnect, or just disconnect)
+                dconn_conn_delay(dconn_delay_ms);
+
+                // Disconnect
+                TEST_ASSERT(tud_disconnect());
+                ESP_LOGI(CDC_DEV_TAG, "Triggering disconnect");
+
+                // Stay disconnected for a while and trigger connect
+                dconn_conn_delay(conn_delay_ms);
+
+                ESP_LOGI(CDC_DEV_TAG, "Triggering connect");
+                TEST_ASSERT(tud_connect());
+
+                // End of the test case: Mask next suspend event (auto suspend) from the device after uninstalling the cdc-acm host
+                mask_event = TINYUSB_EVENT_SUSPENDED;
+                break;
+            default:
+                break;
+            }
+        }
+    }
+}
+
+/**
+ * @brief Run CDC-ACM Device with 2 interfaces in a loopback mode
+ *
+ * Device performs sudden disconnect followed by a connect upon receiving Suspend callback
+ */
+TEST_CASE("mock_dev_app_suspend_sudden_dconn", "[cdc_acm_mock_dev][suspend_sudden_dconn][ignore]")
+{
+    device_suspend_common(0, 1000);
+}
+
+/**
+ * @brief Run CDC-ACM Device with 2 interfaces in a loopback mode
+ *
+ * Device performs a disconnect receiving Suspend callback using long connection delay to simulate device not being present
+ */
+TEST_CASE("mock_dev_app_suspend_dconn_no_dev", "[cdc_acm_mock_dev][suspend_dconn_no_dev][ignore]")
+{
+    device_suspend_common(1000, 5000);
+}
+
+static void device_resume_common(size_t dconn_delay_ms, size_t conn_delay_ms)
+{
+    cdc_acm_mock_device_run();
+
+    while (1) {
+        tinyusb_event_t dev_event;
+        if (xQueueReceive(dev_evt_queue, &dev_event, portMAX_DELAY)) {
+
+            switch (dev_event.id) {
+            case TINYUSB_EVENT_RESUMED:
+
+                // Optional delay before disconnection (depends on the test case whether sudden disconnect, or just disconnect)
+                dconn_conn_delay(dconn_delay_ms);
+
+                // Disconnect
+                TEST_ASSERT(tud_disconnect());
+                ESP_LOGI(CDC_DEV_TAG, "Triggering disconnect");
+
+                // Stay disconnected for a while and trigger connect
+                dconn_conn_delay(conn_delay_ms);
+
+                ESP_LOGI(CDC_DEV_TAG, "Triggering connect");
+                TEST_ASSERT(tud_connect());
+                break;
+            default:
+                break;
+            }
+        }
+    }
+}
+
+/**
+ * @brief Run CDC-ACM Device with 2 interfaces in a loopback mode
+ *
+ * Device performs sudden disconnect followed by a connect upon receiving Resume callback
+ */
+TEST_CASE("mock_dev_app_resume_sudden_dconn", "[cdc_acm_mock_dev][resume_sudden_dconn][ignore]")
+{
+    device_resume_common(0, 1000);
+}
+
+/**
+ * @brief Run CDC-ACM Device with 2 interfaces in a loopback mode
+ *
+ * Device performs remote wakeup upon receiving Suspend callback
+ */
+TEST_CASE("mock_dev_app_remote_wake", "[cdc_acm_mock_dev][remote_wake][ignore]")
+{
+    cdc_acm_mock_device_run();
+    tinyusb_event_id_t mask_event = UINT32_MAX;
+
+    while (1) {
+        tinyusb_event_t dev_event;
+        if (xQueueReceive(dev_evt_queue, &dev_event, portMAX_DELAY)) {
+
+            if (mask_event == dev_event.id) {
+                ESP_LOGI(CDC_DEV_TAG, "Event %d masked", dev_event.id);
+                mask_event = UINT32_MAX;    // Refresh masked event, allowing the device test app to handle further events without hard reset
+                continue;
+            }
+
+            switch (dev_event.id) {
+            case TINYUSB_EVENT_SUSPENDED:
+
+                if (!dev_event.suspended.remote_wakeup) {
+                    // Suspend event delivered, but remote wakeup is not enabled by the host
+                    // Try to call remote wakeup on the device
+                    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, tinyusb_remote_wakeup());
+                    break;
+                }
+
+                // Device is now in suspended state with remote wakeup enabled, start remote wakeup signaling
+                vTaskDelay(pdMS_TO_TICKS(1000));
+                ESP_LOGI(CDC_DEV_TAG, "Triggering remote wakeup");
+                TEST_ASSERT_EQUAL(ESP_OK, tinyusb_remote_wakeup());
+
+                // End of the test case: Ignore the suspend event from the device after uninstalling the cdc-acm host
+                mask_event = TINYUSB_EVENT_SUSPENDED;
+                break;
+            default:
+                break;
+            }
+        }
+    }
+}
+
+/**
+ * @brief Run CDC-ACM Device with 2 interfaces in a loopback mode
+ *
+ * Device performs remote wakeup followed by a sudden disconnect and connect upon receiving Suspend callback
+ */
+TEST_CASE("mock_dev_app_remote_wake_dconn", "[cdc_acm_mock_dev][remote_wake_dconn][ignore]")
+{
+    cdc_acm_mock_device_run();
+    tinyusb_event_id_t mask_event = UINT32_MAX;
+
+    while (1) {
+        tinyusb_event_t dev_event;
+        if (xQueueReceive(dev_evt_queue, &dev_event, portMAX_DELAY)) {
+
+            if (mask_event == dev_event.id) {
+                ESP_LOGI(CDC_DEV_TAG, "Event %d masked", dev_event.id);
+                mask_event = UINT32_MAX;    // Refresh masked event, allowing the device test app to handle further events without hard reset
+                continue;
+            }
+
+            switch (dev_event.id) {
+            case TINYUSB_EVENT_SUSPENDED:
+
+                if (!dev_event.suspended.remote_wakeup) {
+                    // Suspend event delivered, but remote wakeup is not enabled by the host
+                    // Try to call remote wakeup on the device
+                    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, tinyusb_remote_wakeup());
+                    break;
+                }
+
+                // Device is now in suspended state with remote wakeup enabled
+                // Start remote wakeup signaling followed by sudden disconnect
+                vTaskDelay(pdMS_TO_TICKS(1000));
+                ESP_LOGI(CDC_DEV_TAG, "Triggering remote wakeup and sudden disconnect");
+                TEST_ASSERT_EQUAL(ESP_OK, tinyusb_remote_wakeup());
+                TEST_ASSERT(tud_disconnect());
+
+                // Stay disconnected for a while and trigger connect
+                vTaskDelay(pdMS_TO_TICKS(1000));
+                ESP_LOGI(CDC_DEV_TAG, "Triggering connect");
+                TEST_ASSERT(tud_connect());
+
+                // End of the test case: Ignore the suspend event from the device after uninstalling the cdc-acm host
+                mask_event = TINYUSB_EVENT_SUSPENDED;
+                break;
+            default:
+                break;
+            }
+        }
+    }
 }

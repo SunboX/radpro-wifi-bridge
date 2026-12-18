@@ -129,7 +129,7 @@ void LedController::applyColor(const Color &color)
     {
         return;
     }
-    neopixelWrite(RGB_BUILTIN, color.r, color.g, color.b);
+    rgbLedWrite(RGB_BUILTIN, color.r, color.g, color.b);
     lastColor_ = color;
 }
 

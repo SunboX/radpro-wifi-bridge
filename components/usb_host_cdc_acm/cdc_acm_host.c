@@ -1,11 +1,12 @@
 /*
- * SPDX-FileCopyrightText: 2015-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2015-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #include <inttypes.h>
 #include <stdio.h>
+#include <stddef.h>
 #include <string.h>
 #include <sys/queue.h>
 #include "freertos/FreeRTOS.h"
@@ -27,7 +28,12 @@ static const char *TAG = "cdc_acm";
 
 // Control transfer constants
 #define CDC_ACM_CTRL_TRANSFER_SIZE (64)   // All standard CTRL requests and responses fit in this size
+
+#if CONFIG_IDF_TARGET_LINUX
+#define CDC_ACM_CTRL_TIMEOUT_MS    (1000) // To shorten transfer timeout errors on the linux target
+#else
 #define CDC_ACM_CTRL_TIMEOUT_MS    (5000) // Every CDC device should be able to respond to CTRL transfer in 5 seconds
+#endif // CONFIG_IDF_TARGET_LINUX
 
 // CDC-ACM spinlock
 static portMUX_TYPE cdc_acm_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -172,6 +178,43 @@ static esp_err_t cdc_acm_reset_transfer_endpoint(usb_device_handle_t dev_hdl, us
 }
 
 /**
+ * @brief Submit a continuous IN poll transfer if polling is not already active
+ *
+ * Both cdc_acm_resume() and IN transfer callbacks resubmit poll transfers. This helper
+ * ensures only one submit is in-flight and tolerates a stale in-flight URB flag when halt
+ * flush completion has not been processed yet.
+ *
+ * @param[in] xfer IN poll transfer
+ * @param[in,out] polling_active Driver flag tracking whether the poll transfer was submitted
+ * @param[in] xfer_name Short name used for debug logs
+ * @return
+ *    - ESP_OK: Already polling or IN transfer successfully submitted for polling
+ *    - Other errors passed from caller functions
+ */
+static esp_err_t cdc_acm_submit_poll(usb_transfer_t *xfer, bool *polling_active, const char *xfer_name)
+{
+    if (*polling_active) {
+        ESP_LOGD(TAG, "%s poll already active, skip submit", xfer_name);
+        return ESP_OK;
+    }
+
+    esp_err_t err = usb_host_transfer_submit(xfer);
+    if (err == ESP_OK) {
+        *polling_active = true;
+        return ESP_OK;
+    }
+
+    if (err == ESP_ERR_NOT_FINISHED) {
+        *polling_active = true;
+        ESP_LOGD(TAG, "%s poll already in-flight, treat as active", xfer_name);
+        return ESP_OK;
+    }
+
+    ESP_LOGE(TAG, "%s poll submit failed: %s", xfer_name, esp_err_to_name(err));
+    return err;
+}
+
+/**
  * @brief Start CDC device
  *
  * After this call, USB host peripheral will continuously poll IN endpoints.
@@ -203,7 +246,7 @@ static esp_err_t cdc_acm_start(cdc_dev_t *cdc_dev, cdc_acm_host_dev_callback_t e
         err, TAG, "Could not claim interface");
     if (cdc_dev->data.in_xfer) {
         ESP_LOGD(TAG, "Submitting poll for BULK IN transfer");
-        ESP_ERROR_CHECK(usb_host_transfer_submit(cdc_dev->data.in_xfer));
+        ESP_ERROR_CHECK(cdc_acm_submit_poll(cdc_dev->data.in_xfer, &cdc_dev->data.in_polling, "BULK IN"));
     }
 
     // If notification are supported, claim its interface and start polling its IN endpoint
@@ -218,7 +261,7 @@ static esp_err_t cdc_acm_start(cdc_dev_t *cdc_dev, cdc_acm_host_dev_callback_t e
                 err, TAG, "Could not claim interface");
         }
         ESP_LOGD(TAG, "Submitting poll for INTR IN transfer");
-        ESP_ERROR_CHECK(usb_host_transfer_submit(cdc_dev->notif.xfer));
+        ESP_ERROR_CHECK(cdc_acm_submit_poll(cdc_dev->notif.xfer, &cdc_dev->notif.xfer_polling, "INTR IN"));
     }
 
     // Everything OK, add the device into list and return
@@ -247,6 +290,9 @@ static void cdc_acm_transfers_free(cdc_dev_t *cdc_dev);
 static void cdc_acm_device_remove(cdc_dev_t *cdc_dev)
 {
     assert(cdc_dev);
+    if (cdc_dev->intf_func.del) {
+        cdc_dev->intf_func.del(cdc_dev);
+    }
     cdc_acm_transfers_free(cdc_dev);
     free(cdc_dev->cdc_func_desc);
     // We don't check the error code of usb_host_device_close, as the close might fail, if someone else is still using the device (not all interfaces are released)
@@ -255,20 +301,21 @@ static void cdc_acm_device_remove(cdc_dev_t *cdc_dev)
 }
 
 /**
- * @brief Open USB device with requested VID/PID
+ * @brief Find and open USB device with requested VID/PID/dev_addr
  *
  * This function has two regular return paths:
- * 1. USB device with matching VID/PID is already opened by this driver: allocate new CDC device on top of the already opened USB device.
- * 2. USB device with matching VID/PID is NOT opened by this driver yet: poll USB connected devices until it is found.
+ * 1. USB device with matching VID/PID/dev_addr is already opened by this driver: allocate new CDC device on top of the already opened USB device.
+ * 2. USB device with matching VID/PID/dev_addr is NOT opened by this driver yet: poll USB connected devices until it is found.
  *
  * @note This function will block for timeout_ms, if the device is not enumerated at the moment of calling this function.
- * @param[in] vid Vendor ID
- * @param[in] pid Product ID
+ * @param[in] dev_addr USB device address, or CDC_HOST_ANY_DEV_ADDR to ignore address
+ * @param[in] vid Vendor ID, or CDC_HOST_ANY_VID to match any vendor ID
+ * @param[in] pid Product ID, or CDC_HOST_ANY_PID to match any product ID
  * @param[in] timeout_ms Connection timeout [ms]
  * @param[out] dev CDC-ACM device
  * @return esp_err_t
  */
-static esp_err_t cdc_acm_find_and_open_usb_device(uint16_t vid, uint16_t pid, int timeout_ms, cdc_dev_t **dev)
+static esp_err_t cdc_acm_find_and_open_usb_device(uint8_t dev_addr, uint16_t vid, uint16_t pid, int timeout_ms, cdc_dev_t **dev)
 {
     assert(p_cdc_acm_obj);
     assert(dev);
@@ -283,9 +330,12 @@ static esp_err_t cdc_acm_find_and_open_usb_device(uint16_t vid, uint16_t pid, in
     cdc_dev_t *cdc_dev;
     SLIST_FOREACH(cdc_dev, &p_cdc_acm_obj->cdc_devices_list, list_entry) {
         const usb_device_desc_t *device_desc;
+        usb_device_info_t dev_info;
         ESP_ERROR_CHECK(usb_host_get_device_descriptor(cdc_dev->dev_hdl, &device_desc));
+        ESP_ERROR_CHECK(usb_host_device_info(cdc_dev->dev_hdl, &dev_info));
         if ((vid == device_desc->idVendor || vid == CDC_HOST_ANY_VID) &&
-                (pid == device_desc->idProduct || pid == CDC_HOST_ANY_PID)) {
+                (pid == device_desc->idProduct || pid == CDC_HOST_ANY_PID) &&
+                (dev_addr == dev_info.dev_addr || dev_addr == CDC_HOST_ANY_DEV_ADDR)) {
             // Return path 1:
             (*dev)->dev_hdl = cdc_dev->dev_hdl;
             return ESP_OK;
@@ -308,13 +358,15 @@ static esp_err_t cdc_acm_find_and_open_usb_device(uint16_t vid, uint16_t pid, in
             usb_device_handle_t current_device;
             // Open USB device
             if (usb_host_device_open(p_cdc_acm_obj->cdc_acm_client_hdl, dev_addr_list[i], &current_device) != ESP_OK) {
-                continue; // In case we failed to open this device, continue with next one in the list
+                continue;
             }
             assert(current_device);
             const usb_device_desc_t *device_desc;
             ESP_ERROR_CHECK(usb_host_get_device_descriptor(current_device, &device_desc));
-            if ((vid == device_desc->idVendor || vid == CDC_HOST_ANY_VID) &&
-                    (pid == device_desc->idProduct || pid == CDC_HOST_ANY_PID)) {
+            if ((device_desc->bDeviceClass != USB_CLASS_HUB) &&
+                    (vid == device_desc->idVendor || vid == CDC_HOST_ANY_VID) &&
+                    (pid == device_desc->idProduct || pid == CDC_HOST_ANY_PID) &&
+                    (dev_addr == dev_addr_list[i] || dev_addr == CDC_HOST_ANY_DEV_ADDR)) {
                 // Return path 2:
                 (*dev)->dev_hdl = current_device;
                 return ESP_OK;
@@ -471,24 +523,31 @@ static void cdc_acm_transfers_free(cdc_dev_t *cdc_dev)
     if (cdc_dev->data.in_xfer != NULL) {
         cdc_acm_reset_in_transfer(cdc_dev);
         usb_host_transfer_free(cdc_dev->data.in_xfer);
+        cdc_dev->data.in_xfer = NULL;
     }
     if (cdc_dev->data.out_xfer != NULL) {
         if (cdc_dev->data.out_xfer->context != NULL) {
             vSemaphoreDelete((SemaphoreHandle_t)cdc_dev->data.out_xfer->context);
+            cdc_dev->data.out_xfer->context = NULL;
         }
         if (cdc_dev->data.out_mux != NULL) {
             vSemaphoreDelete(cdc_dev->data.out_mux);
+            cdc_dev->data.out_mux = NULL;
         }
         usb_host_transfer_free(cdc_dev->data.out_xfer);
+        cdc_dev->data.out_xfer = NULL;
     }
     if (cdc_dev->ctrl_transfer != NULL) {
         if (cdc_dev->ctrl_transfer->context != NULL) {
             vSemaphoreDelete((SemaphoreHandle_t)cdc_dev->ctrl_transfer->context);
+            cdc_dev->ctrl_transfer->context = NULL;
         }
         if (cdc_dev->ctrl_mux != NULL) {
             vSemaphoreDelete(cdc_dev->ctrl_mux);
+            cdc_dev->ctrl_mux = NULL;
         }
         usb_host_transfer_free(cdc_dev->ctrl_transfer);
+        cdc_dev->ctrl_transfer = NULL;
     }
 }
 
@@ -583,17 +642,39 @@ err:
     return ret;
 }
 
-esp_err_t cdc_acm_host_open(uint16_t vid, uint16_t pid, uint8_t interface_idx, const cdc_acm_host_device_config_t *dev_config, cdc_acm_dev_hdl_t *cdc_hdl_ret)
+esp_err_t cdc_acm_host_open_v1_dispatch(uint16_t vid, uint16_t pid, uint8_t interface_idx,
+                                        const cdc_acm_host_device_config_t *dev_config,
+                                        cdc_acm_dev_hdl_t *cdc_hdl_ret)
+{
+    CDC_ACM_CHECK(p_cdc_acm_obj, ESP_ERR_INVALID_STATE);
+    CDC_ACM_CHECK(dev_config, ESP_ERR_INVALID_ARG);
+    const cdc_acm_host_open_config_t cfg = {
+        .vid = vid,
+        .pid = pid,
+        .interface_idx = interface_idx,
+        .dev_addr = CDC_HOST_ANY_DEV_ADDR,
+        .connection_timeout_ms = dev_config->connection_timeout_ms,
+        .out_buffer_size = dev_config->out_buffer_size,
+        .in_buffer_size = dev_config->in_buffer_size,
+        .event_cb = dev_config->event_cb,
+        .data_cb = dev_config->data_cb,
+        .user_arg = dev_config->user_arg,
+    };
+    return cdc_acm_host_open_v2(&cfg, cdc_hdl_ret);
+}
+
+esp_err_t cdc_acm_host_open_v2(const cdc_acm_host_open_config_t *open_config, cdc_acm_dev_hdl_t *cdc_hdl_ret)
 {
     esp_err_t ret;
     CDC_ACM_CHECK(p_cdc_acm_obj, ESP_ERR_INVALID_STATE);
-    CDC_ACM_CHECK(dev_config, ESP_ERR_INVALID_ARG);
+    CDC_ACM_CHECK(open_config, ESP_ERR_INVALID_ARG);
     CDC_ACM_CHECK(cdc_hdl_ret, ESP_ERR_INVALID_ARG);
 
     xSemaphoreTake(p_cdc_acm_obj->open_close_mutex, portMAX_DELAY);
     // Find underlying USB device
     cdc_dev_t *cdc_dev;
-    ret =  cdc_acm_find_and_open_usb_device(vid, pid, dev_config->connection_timeout_ms, &cdc_dev);
+    ret = cdc_acm_find_and_open_usb_device(open_config->dev_addr, open_config->vid, open_config->pid,
+                                           open_config->connection_timeout_ms, &cdc_dev);
     if (ESP_OK != ret) {
         goto exit;
     }
@@ -607,7 +688,7 @@ esp_err_t cdc_acm_host_open(uint16_t vid, uint16_t pid, uint8_t interface_idx, c
     // Parse the required interface descriptor
     cdc_parsed_info_t cdc_info;
     ESP_GOTO_ON_ERROR(
-        cdc_parse_interface_descriptor(device_desc, config_desc, interface_idx, &cdc_info),
+        cdc_parse_interface_descriptor(device_desc, config_desc, open_config->interface_idx, &cdc_info),
         err, TAG, "Could not open required interface as CDC");
 
     // Save all members of cdc_dev
@@ -630,13 +711,13 @@ esp_err_t cdc_acm_host_open(uint16_t vid, uint16_t pid, uint8_t interface_idx, c
 
     // The following line is here for backward compatibility with v1.0.*
     // where fixed size of IN buffer (equal to IN Maximum Packet Size) was used
-    const size_t in_buf_size = (dev_config->data_cb && (dev_config->in_buffer_size == 0)) ? USB_EP_DESC_GET_MPS(cdc_info.in_ep) : dev_config->in_buffer_size;
+    const size_t in_buf_size = (open_config->data_cb && (open_config->in_buffer_size == 0)) ? USB_EP_DESC_GET_MPS(cdc_info.in_ep) : open_config->in_buffer_size;
 
     // Allocate USB transfers, claim CDC interfaces and return CDC-ACM handle
     ESP_GOTO_ON_ERROR(
-        cdc_acm_transfers_allocate(cdc_dev, cdc_info.notif_ep, cdc_info.in_ep, in_buf_size, cdc_info.out_ep, dev_config->out_buffer_size),
+        cdc_acm_transfers_allocate(cdc_dev, cdc_info.notif_ep, cdc_info.in_ep, in_buf_size, cdc_info.out_ep, open_config->out_buffer_size),
         err, TAG,);
-    ESP_GOTO_ON_ERROR(cdc_acm_start(cdc_dev, dev_config->event_cb, dev_config->data_cb, dev_config->user_arg), err, TAG,);
+    ESP_GOTO_ON_ERROR(cdc_acm_start(cdc_dev, open_config->event_cb, open_config->data_cb, open_config->user_arg), err, TAG,);
     *cdc_hdl_ret = (cdc_acm_dev_hdl_t)cdc_dev;
     xSemaphoreGive(p_cdc_acm_obj->open_close_mutex);
     return ESP_OK;
@@ -681,6 +762,8 @@ esp_err_t cdc_acm_host_close(cdc_acm_dev_hdl_t cdc_hdl)
     CDC_ACM_EXIT_CRITICAL();
 
     // Cancel polling of BULK IN and INTERRUPT IN
+    cdc_dev->data.in_polling = false;
+    cdc_dev->notif.xfer_polling = false;
     if (cdc_dev->data.in_xfer) {
         esp_err_t err = cdc_acm_stop_transfer_endpoint(cdc_dev->dev_hdl, cdc_dev->data.in_xfer);
         if (err != ESP_OK && err != ESP_ERR_NOT_FOUND) {
@@ -794,6 +877,7 @@ static void in_xfer_cb(usb_transfer_t *transfer)
 {
     ESP_LOGD(TAG, "in xfer cb");
     cdc_dev_t *cdc_dev = (cdc_dev_t *)transfer->context;
+    cdc_dev->data.in_polling = false;
 
     CDC_ACM_ENTER_CRITICAL();
     bool closing = cdc_dev->closing;
@@ -840,7 +924,7 @@ static void in_xfer_cb(usb_transfer_t *transfer)
 #else
             // For targets that must sync internal memory through L1CACHE, we cannot change the data_buffer
             // because it would lead to unaligned cache sync, which is not allowed
-            ESP_LOGW(TAG, "RX buffer append is not yet supported on ESP32-P4!");
+            ESP_LOGW(TAG, "RX buffer append is not supported on this target!");
 #endif
         } else {
             cdc_acm_reset_in_transfer(cdc_dev);
@@ -848,7 +932,7 @@ static void in_xfer_cb(usb_transfer_t *transfer)
     }
 
     ESP_LOGD(TAG, "Submitting poll for BULK IN transfer");
-    esp_err_t err = usb_host_transfer_submit(cdc_dev->data.in_xfer);
+    esp_err_t err = cdc_acm_submit_poll(cdc_dev->data.in_xfer, &cdc_dev->data.in_polling, "BULK IN");
     if (err != ESP_OK) {
         report_transfer_error(transfer, err, CDC_ACM_ERROR_BULK_IN_RESUBMIT);
     }
@@ -858,6 +942,7 @@ static void notif_xfer_cb(usb_transfer_t *transfer)
 {
     ESP_LOGD(TAG, "notif xfer cb");
     cdc_dev_t *cdc_dev = (cdc_dev_t *)transfer->context;
+    cdc_dev->notif.xfer_polling = false;
 
     CDC_ACM_ENTER_CRITICAL();
     bool closing = cdc_dev->closing;
@@ -878,6 +963,11 @@ static void notif_xfer_cb(usb_transfer_t *transfer)
             break;
         }
         case USB_CDC_NOTIF_SERIAL_STATE: {
+            // Notification header is 8 bytes; SERIAL_STATE carries a 2-byte bitmap (BBP 573 sibling).
+            if (transfer->actual_num_bytes < (int)(offsetof(cdc_notification_t, Data) + sizeof(uint16_t))) {
+                ESP_LOGW(TAG, "SERIAL_STATE notification too short (%d bytes)", transfer->actual_num_bytes);
+                break;
+            }
             cdc_dev->serial_state.val = *((uint16_t *)notif->Data);
             if (cdc_dev->notif.cb) {
                 const cdc_acm_host_dev_event_data_t serial_state_event = {
@@ -897,7 +987,7 @@ static void notif_xfer_cb(usb_transfer_t *transfer)
 
         // Start polling for new data again
         ESP_LOGD(TAG, "Submitting poll for INTR IN transfer");
-        usb_host_transfer_submit(cdc_dev->notif.xfer);
+        cdc_acm_submit_poll(cdc_dev->notif.xfer, &cdc_dev->notif.xfer_polling, "INTR IN");
     }
 }
 
@@ -908,10 +998,56 @@ static void out_xfer_cb(usb_transfer_t *transfer)
     xSemaphoreGive((SemaphoreHandle_t)transfer->context);
 }
 
+/**
+ * @brief Resume CDC device
+ *
+ * Submit poll for BULK IN and INTR IN transfers
+ *
+ * @param cdc_dev
+ * @return esp_err_t
+ */
+#ifdef CDC_HOST_SUSPEND_RESUME_API_SUPPORTED
+static void cdc_acm_resume(cdc_dev_t *cdc_dev)
+{
+    assert(cdc_dev);
+
+    if (cdc_dev->data.in_xfer) {
+        ESP_LOGD(TAG, "Submitting poll for BULK IN transfer");
+        ESP_ERROR_CHECK(cdc_acm_submit_poll(cdc_dev->data.in_xfer, &cdc_dev->data.in_polling, "BULK IN"));
+    }
+
+    if (cdc_dev->notif.xfer) {
+        ESP_LOGD(TAG, "Submitting poll for INTR IN transfer");
+        ESP_ERROR_CHECK(cdc_acm_submit_poll(cdc_dev->notif.xfer, &cdc_dev->notif.xfer_polling, "INTR IN"));
+    }
+}
+
+/**
+ * @brief Mark IN poll transfers as stopped on device suspend
+ *
+ * The USB host library halts and flushes endpoints before delivering the suspend event.
+ * Clear driver polling state so cdc_acm_resume() will resubmit after resume.
+ *
+ * @param[in] cdc_dev CDC device handle
+ */
+static void cdc_acm_suspend_polling(cdc_dev_t *cdc_dev)
+{
+    assert(cdc_dev);
+
+    if (cdc_dev->data.in_xfer) {
+        cdc_dev->data.in_polling = false;
+    }
+
+    if (cdc_dev->notif.xfer) {
+        cdc_dev->notif.xfer_polling = false;
+    }
+}
+#endif // CDC_HOST_SUSPEND_RESUME_API_SUPPORTED
+
 static void usb_event_cb(const usb_host_client_event_msg_t *event_msg, void *arg)
 {
     switch (event_msg->event) {
-    case USB_HOST_CLIENT_EVENT_NEW_DEV:
+    case USB_HOST_CLIENT_EVENT_NEW_DEV: {
         // Guard p_cdc_acm_obj->new_dev_cb from concurrent access
         ESP_LOGD(TAG, "New device connected");
         CDC_ACM_ENTER_CRITICAL();
@@ -927,8 +1063,8 @@ static void usb_event_cb(const usb_host_client_event_msg_t *event_msg, void *arg
             _new_dev_cb(new_dev);
             usb_host_device_close(p_cdc_acm_obj->cdc_acm_client_hdl, new_dev);
         }
-
         break;
+    }
     case USB_HOST_CLIENT_EVENT_DEV_GONE: {
         ESP_LOGD(TAG, "Device suddenly disconnected");
         // Find CDC pseudo-devices associated with this USB device and close them
@@ -947,7 +1083,57 @@ static void usb_event_cb(const usb_host_client_event_msg_t *event_msg, void *arg
         }
         break;
     }
+#ifdef CDC_HOST_SUSPEND_RESUME_API_SUPPORTED
+    case USB_HOST_CLIENT_EVENT_DEV_SUSPENDED: {
+        ESP_LOGD(TAG, "Device suspended");
+        // Find CDC pseudo-devices associated with this USB device and deliver suspend event to the user
+        cdc_dev_t *cdc_dev;
+        cdc_dev_t *tcdc_dev;
+        SLIST_FOREACH_SAFE(cdc_dev, &p_cdc_acm_obj->cdc_devices_list, list_entry, tcdc_dev) {
+            if (cdc_dev->dev_hdl == event_msg->dev_suspend_resume.dev_hdl) {
+
+                // The USB host library halts and flushes all EPs before this event.
+                // Mark polling as stopped so cdc_acm_resume() will resubmit after resume.
+                cdc_acm_suspend_polling(cdc_dev);
+
+                if (cdc_dev->notif.cb) {
+                    // The suspended device was opened by this driver: inform user about this
+                    const cdc_acm_host_dev_event_data_t suspend_event = {
+                        .type = CDC_ACM_HOST_DEVICE_SUSPENDED,
+                        .data.cdc_hdl = (cdc_acm_dev_hdl_t) cdc_dev,
+                    };
+                    cdc_dev->notif.cb(&suspend_event, cdc_dev->cb_arg);
+                }
+            }
+        }
+        break;
+    }
+    case USB_HOST_CLIENT_EVENT_DEV_RESUMED: {
+        ESP_LOGD(TAG, "Device resumed");
+        // Find CDC pseudo-devices associated with this USB device and deliver resume event to the user
+        cdc_dev_t *cdc_dev;
+        cdc_dev_t *tcdc_dev;
+        SLIST_FOREACH_SAFE(cdc_dev, &p_cdc_acm_obj->cdc_devices_list, list_entry, tcdc_dev) {
+            if (cdc_dev->dev_hdl == event_msg->dev_suspend_resume.dev_hdl) {
+
+                // Resume the pseudo-device
+                cdc_acm_resume(cdc_dev);
+
+                if (cdc_dev->notif.cb != NULL) {
+                    // The resumed device was opened by this driver: inform user about this
+                    const cdc_acm_host_dev_event_data_t resume_event = {
+                        .type = CDC_ACM_HOST_DEVICE_RESUMED,
+                        .data.cdc_hdl = (cdc_acm_dev_hdl_t) cdc_dev,
+                    };
+                    cdc_dev->notif.cb(&resume_event, cdc_dev->cb_arg);
+                }
+            }
+        }
+        break;
+    }
+#endif // CDC_HOST_SUSPEND_RESUME_API_SUPPORTED
     default:
+        ESP_LOGE(TAG, "Unrecognized USB Host client event");
         assert(false);
         break;
     }
@@ -955,39 +1141,61 @@ static void usb_event_cb(const usb_host_client_event_msg_t *event_msg, void *arg
 
 esp_err_t cdc_acm_host_data_tx_blocking(cdc_acm_dev_hdl_t cdc_hdl, const uint8_t *data, size_t data_len, uint32_t timeout_ms)
 {
-    esp_err_t ret;
+    esp_err_t ret = ESP_OK;
     CDC_ACM_CHECK(cdc_hdl, ESP_ERR_INVALID_ARG);
     cdc_dev_t *cdc_dev = (cdc_dev_t *)cdc_hdl;
     CDC_ACM_CHECK(data && (data_len > 0), ESP_ERR_INVALID_ARG);
     CDC_ACM_CHECK(cdc_dev->data.out_xfer, ESP_ERR_NOT_SUPPORTED); // Device was opened as read-only.
-    CDC_ACM_CHECK(data_len <= cdc_dev->data.out_xfer->data_buffer_size, ESP_ERR_INVALID_SIZE);
 
-    // Take OUT mutex and fill the OUT transfer
-    BaseType_t taken = xSemaphoreTake(cdc_dev->data.out_mux, pdMS_TO_TICKS(timeout_ms));
+    const size_t buffer_size = cdc_dev->data.out_xfer->data_buffer_size;
+    const uint8_t *data_ptr = data;
+    size_t remaining = data_len;
+
+    // Record start time for timeout tracking
+    TickType_t start_ticks = xTaskGetTickCount();
+    TickType_t timeout_ticks = pdMS_TO_TICKS(timeout_ms);
+    TickType_t elapsed_ticks = 0;
+    int remaining_timeout_ticks = timeout_ticks;
+
+    // Take OUT mutex for the entire transfer operation
+    BaseType_t taken = xSemaphoreTake(cdc_dev->data.out_mux, remaining_timeout_ticks);
     if (taken != pdTRUE) {
         return ESP_ERR_TIMEOUT;
     }
 
-    ESP_LOGD(TAG, "Submitting BULK OUT transfer");
     SemaphoreHandle_t transfer_finished_semaphore = (SemaphoreHandle_t)cdc_dev->data.out_xfer->context;
-    xSemaphoreTake(transfer_finished_semaphore, 0); // Make sure the semaphore is taken before we submit new transfer
 
-    memcpy(cdc_dev->data.out_xfer->data_buffer, data, data_len);
-    cdc_dev->data.out_xfer->num_bytes = data_len;
-    cdc_dev->data.out_xfer->timeout_ms = timeout_ms;
-    ESP_GOTO_ON_ERROR(usb_host_transfer_submit(cdc_dev->data.out_xfer), unblock, TAG,);
+    // Process data in chunks if it's larger than the buffer size
+    while (remaining > 0) {
+        size_t chunk_size = (remaining > buffer_size) ? buffer_size : remaining;
 
-    // Wait for OUT transfer completion
-    taken = xSemaphoreTake(transfer_finished_semaphore, pdMS_TO_TICKS(timeout_ms));
-    if (!taken) {
-        cdc_acm_reset_transfer_endpoint(cdc_dev->dev_hdl, cdc_dev->data.out_xfer); // Resetting the endpoint will cause all in-progress transfers to complete
-        ESP_LOGW(TAG, "TX transfer timeout");
-        ret = ESP_ERR_TIMEOUT;
-        goto unblock;
+        ESP_LOGV(TAG, "Submitting BULK OUT transfer chunk: %zu bytes (remaining: %zu)", chunk_size, remaining);
+        xSemaphoreTake(transfer_finished_semaphore, 0); // Make sure the semaphore is taken before we submit new transfer
+
+        memcpy(cdc_dev->data.out_xfer->data_buffer, data_ptr, chunk_size);
+        cdc_dev->data.out_xfer->num_bytes = chunk_size;
+        // Use remaining timeout for this chunk's transfer timeout
+        cdc_dev->data.out_xfer->timeout_ms = pdTICKS_TO_MS(remaining_timeout_ticks);
+        ESP_GOTO_ON_ERROR(usb_host_transfer_submit(cdc_dev->data.out_xfer), unblock, TAG,);
+
+        // Wait for OUT transfer completion with remaining timeout
+        taken = xSemaphoreTake(transfer_finished_semaphore, remaining_timeout_ticks);
+        elapsed_ticks = xTaskGetTickCount() - start_ticks;
+        remaining_timeout_ticks = timeout_ticks - elapsed_ticks;
+        if (!taken || remaining_timeout_ticks < 0) {
+            cdc_acm_reset_transfer_endpoint(cdc_dev->dev_hdl, cdc_dev->data.out_xfer); // Resetting the endpoint will cause all in-progress transfers to complete
+            ESP_LOGW(TAG, "TX transfer timeout");
+            ret = ESP_ERR_TIMEOUT;
+            goto unblock;
+        }
+
+        ESP_GOTO_ON_FALSE(cdc_dev->data.out_xfer->status == USB_TRANSFER_STATUS_COMPLETED, ESP_ERR_INVALID_RESPONSE, unblock, TAG, "Bulk OUT transfer error");
+        ESP_GOTO_ON_FALSE(cdc_dev->data.out_xfer->actual_num_bytes == chunk_size, ESP_ERR_INVALID_RESPONSE, unblock, TAG, "Incorrect number of bytes transferred");
+
+        remaining -= chunk_size;
+        data_ptr += chunk_size;
     }
 
-    ESP_GOTO_ON_FALSE(cdc_dev->data.out_xfer->status == USB_TRANSFER_STATUS_COMPLETED, ESP_ERR_INVALID_RESPONSE, unblock, TAG, "Bulk OUT transfer error");
-    ESP_GOTO_ON_FALSE(cdc_dev->data.out_xfer->actual_num_bytes == data_len, ESP_ERR_INVALID_RESPONSE, unblock, TAG, "Incorrect number of bytes transferred");
     ret = ESP_OK;
 
 unblock:
@@ -1002,7 +1210,7 @@ esp_err_t cdc_acm_host_send_custom_request(cdc_acm_dev_hdl_t cdc_hdl, uint8_t bm
     if (wLength > 0) {
         CDC_ACM_CHECK(data, ESP_ERR_INVALID_ARG);
     }
-    CDC_ACM_CHECK(cdc_dev->ctrl_transfer->data_buffer_size >= wLength, ESP_ERR_INVALID_SIZE);
+    CDC_ACM_CHECK(cdc_dev->ctrl_transfer->data_buffer_size >= wLength + sizeof(usb_setup_packet_t), ESP_ERR_INVALID_SIZE);
 
     esp_err_t ret;
 
@@ -1032,8 +1240,7 @@ esp_err_t cdc_acm_host_send_custom_request(cdc_acm_dev_hdl_t cdc_hdl, uint8_t bm
 
     taken = xSemaphoreTake((SemaphoreHandle_t)cdc_dev->ctrl_transfer->context, pdMS_TO_TICKS(CDC_ACM_CTRL_TIMEOUT_MS));
     if (!taken) {
-        // Transfer was not finished, error in USB LIB. Reset the endpoint
-        cdc_acm_reset_transfer_endpoint(cdc_dev->dev_hdl, cdc_dev->ctrl_transfer);
+        // Transfer was not finished, error in USB LIB. This is EP0, USBH will reset the endpoint.
         ret = ESP_ERR_TIMEOUT;
         goto unblock;
     }
@@ -1084,3 +1291,98 @@ esp_err_t cdc_acm_host_cdc_desc_get(cdc_acm_dev_hdl_t cdc_hdl, cdc_desc_subtype_
     }
     return ret;
 }
+
+#ifdef CDC_HOST_REMOTE_WAKE_SUPPORTED
+
+esp_err_t cdc_acm_host_enable_remote_wakeup(cdc_acm_dev_hdl_t cdc_hdl, bool enable)
+{
+    esp_err_t ret;
+    CDC_ACM_CHECK(p_cdc_acm_obj, ESP_ERR_INVALID_STATE);
+    CDC_ACM_CHECK(cdc_hdl, ESP_ERR_INVALID_ARG);
+    cdc_dev_t *this_cdc_dev = (cdc_dev_t *)cdc_hdl;
+
+    // Make sure that the device is in the devices list (that it is not already closed)
+    cdc_dev_t *cdc_dev;
+    bool device_found = false;
+    CDC_ACM_ENTER_CRITICAL();
+    SLIST_FOREACH(cdc_dev, &p_cdc_acm_obj->cdc_devices_list, list_entry) {
+        if (cdc_dev == this_cdc_dev) {
+            device_found = true;
+            break;
+        }
+    }
+    CDC_ACM_EXIT_CRITICAL();
+    ESP_RETURN_ON_FALSE(device_found, ESP_ERR_NOT_FOUND, TAG, "Device not found in device list");
+
+    // Get device's config descriptor
+    const usb_config_desc_t *config_desc;
+    ESP_RETURN_ON_ERROR(
+        usb_host_get_active_config_descriptor(this_cdc_dev->dev_hdl, &config_desc), TAG, "Unable to get configuration descriptor");
+
+    // Check if the device reports remote wakeup feature in it's configuration descriptor
+    ESP_RETURN_ON_FALSE(
+        (config_desc->bmAttributes & USB_BM_ATTRIBUTES_WAKEUP), ESP_ERR_NOT_SUPPORTED, TAG, "Device does not support remote wakeup");
+
+    // Go through all pseudo devices and find out whether current physical USB Device has remote wakeup enabled/disabled
+    bool remote_wake_enabled = false;       // Disabled by default (if supported) after reset
+    CDC_ACM_ENTER_CRITICAL();
+    SLIST_FOREACH(cdc_dev, &p_cdc_acm_obj->cdc_devices_list, list_entry) {
+        if ((cdc_dev->dev_hdl == this_cdc_dev->dev_hdl) && cdc_dev->remote_wakeup_enabled) {
+            remote_wake_enabled = true;
+            break;
+        }
+    }
+    CDC_ACM_EXIT_CRITICAL();
+
+    // Check current remote wakeup status,
+    // If user wants to enable it and is already enabled (or vice versa) return early, otherwise proceed to ctrl transfer
+    if (remote_wake_enabled == enable) {
+        ESP_LOGD(TAG, "Remote wakeup already %s on this device", (enable) ? "enabled" : "disabled");
+        return ESP_OK;
+    }
+
+    // Take Mutex and fill the CTRL request
+    BaseType_t taken = xSemaphoreTake(this_cdc_dev->ctrl_mux, pdMS_TO_TICKS(CDC_ACM_CTRL_TIMEOUT_MS));
+    if (!taken) {
+        return ESP_ERR_TIMEOUT;
+    }
+
+    usb_setup_packet_t *req = (usb_setup_packet_t *)(this_cdc_dev->ctrl_transfer->data_buffer);
+    if (enable) {
+        USB_SETUP_PACKET_INIT_SET_FEATURE(req, DEVICE_REMOTE_WAKEUP);
+        ESP_LOGI(TAG, "Enabling remote wakeup on device");
+    } else {
+        USB_SETUP_PACKET_INIT_CLEAR_FEATURE(req, DEVICE_REMOTE_WAKEUP);
+        ESP_LOGI(TAG, "Disabling remote wakeup on device");
+    }
+    this_cdc_dev->ctrl_transfer->num_bytes = sizeof(usb_setup_packet_t);
+
+    ESP_GOTO_ON_ERROR(
+        usb_host_transfer_submit_control(p_cdc_acm_obj->cdc_acm_client_hdl, this_cdc_dev->ctrl_transfer),
+        unlock_ctrl_mux, TAG, "CTRL transfer failed");
+
+    taken = xSemaphoreTake((SemaphoreHandle_t)this_cdc_dev->ctrl_transfer->context, pdMS_TO_TICKS(CDC_ACM_CTRL_TIMEOUT_MS));
+    if (!taken) {
+        // Transfer was not finished, error in USB LIB
+        ret = ESP_ERR_TIMEOUT;
+        goto unlock_ctrl_mux;
+    }
+
+    ESP_GOTO_ON_FALSE(this_cdc_dev->ctrl_transfer->status == USB_TRANSFER_STATUS_COMPLETED, ESP_ERR_INVALID_RESPONSE, unlock_ctrl_mux, TAG, "Control transfer error");
+    ESP_GOTO_ON_FALSE(this_cdc_dev->ctrl_transfer->actual_num_bytes == this_cdc_dev->ctrl_transfer->num_bytes, ESP_ERR_INVALID_RESPONSE, unlock_ctrl_mux, TAG, "Incorrect number of bytes transferred");
+    ret = ESP_OK;
+
+    // Remote wakeup status has changed, update all pseudo-devices statuses about remote wakeup
+    CDC_ACM_ENTER_CRITICAL();
+    SLIST_FOREACH(cdc_dev, &p_cdc_acm_obj->cdc_devices_list, list_entry) {
+        if (cdc_dev->dev_hdl == this_cdc_dev->dev_hdl) {
+            cdc_dev->remote_wakeup_enabled = enable;
+        }
+    }
+    CDC_ACM_EXIT_CRITICAL();
+
+unlock_ctrl_mux:
+    xSemaphoreGive(this_cdc_dev->ctrl_mux);
+    return ret;
+}
+#endif // CDC_HOST_REMOTE_WAKE_SUPPORTED

@@ -57,8 +57,8 @@ struct Interface { int bInterfaceNumber; };
 struct Device {
     bool closing=false;
     int dev_hdl=1;
-    struct { usb_transfer_t *in_xfer; Interface *intf_desc; void *in_cb; } data;
-    struct { usb_transfer_t *xfer; Interface *intf_desc; void *cb; } notif;
+    struct { usb_transfer_t *in_xfer; Interface *intf_desc; void *in_cb; bool in_polling; } data;
+    struct { usb_transfer_t *xfer; Interface *intf_desc; void *cb; bool xfer_polling; } notif;
 };
 using cdc_dev_t=Device;
 using cdc_acm_dev_hdl_t=Device *;
@@ -106,8 +106,8 @@ FUNCTIONS
 RESTART_METHOD
 int main() {
     usb_transfer_t in{0x81}, notif{0x82}; Interface dataIntf{1}, notifIntf{2};
-    Device dev; dev.data={&in,&dataIntf,reinterpret_cast<void *>(1)};
-    dev.notif={&notif,&notifIntf,reinterpret_cast<void *>(1)};
+    Device dev; dev.data={&in,&dataIntf,reinterpret_cast<void *>(1),true};
+    dev.notif={&notif,&notifIntf,reinterpret_cast<void *>(1),true};
     auto reset=[&]() {
         driver.cdc_devices_list.head=&dev; now=removed=halts=flushes=clears=mode=locked=0;
         dataReleased=notifReleased=false; dev.closing=false;
@@ -116,6 +116,7 @@ int main() {
     assert(cdc_acm_host_close(&dev)==ESP_OK);
     assert(now>=3 && removed==1 && dev.closing && !dev.data.in_cb && !dev.notif.cb);
     assert(halts==2 && flushes==2 && clears==0 && locked==0);
+    assert(!dev.data.in_polling && !dev.notif.xfer_polling); // A reopened device must be able to poll again.
     reset(); mode=1; // Inflight transfers never drain: preserve storage for a later retry.
     assert(cdc_acm_host_close(&dev)==ESP_ERR_TIMEOUT);
     assert(now==2000 && removed==0 && driver.cdc_devices_list.head==&dev && !locked);

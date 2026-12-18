@@ -138,7 +138,8 @@ bool UsbCdcHost::begin()
 
     // Try to install the USB host with level-1 IRQ affinity first; if that IRQ line
     // is already taken (ESP_ERR_NOT_FOUND), fall back to the default allocation.
-    usb_host_config_t host_cfg = {.skip_phy_setup = false, .intr_flags = ESP_INTR_FLAG_LEVEL1};
+    usb_host_config_t host_cfg = {}; // Zero selects the defaults: internal PHY, root port powered, standard FIFO split.
+    host_cfg.intr_flags = ESP_INTR_FLAG_LEVEL1;
     host_core_ = xPortGetCoreID();
     esp_err_t err = usb_host_install(&host_cfg);
     if (err == ESP_ERR_NOT_FOUND)

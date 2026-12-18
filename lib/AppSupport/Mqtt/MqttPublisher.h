@@ -94,7 +94,7 @@ public:
      *
      * A reconnect blocks for DNS (at most 15000 ms in BridgeDnsResolver, which
      * keeps servicing the loop through serviceConnection()), the TCP connect
-     * (WiFiClient default of 3000 ms in Arduino-ESP32 2.0.x) and the CONNACK
+     * (NetworkClient default of 3000 ms in Arduino-ESP32 3.x) and the CONNACK
      * read (bounded by MqttAvailability::kSocketTimeoutSeconds).
      * Each MQTT packet write is bounded by MqttWrite::deadlineMs.
      */
@@ -227,7 +227,7 @@ private:
      * that faultCodeForMqttConnectState() derives from the client state.
      *
      * Loop task only. Blocks for DNS (at most 15000 ms), the TCP connect
-     * (WiFiClient default of 3000 ms) and the CONNACK read (bounded by
+     * (NetworkClient default of 3000 ms) and the CONNACK read (bounded by
      * MqttAvailability::kSocketTimeoutSeconds).
      *
      * @return true when connected (already or after this attempt), false when

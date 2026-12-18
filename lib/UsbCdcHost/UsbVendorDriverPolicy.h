@@ -113,7 +113,8 @@ inline uint16_t resolveDeviceId(uint16_t requested, uint16_t enumerated, uint16_
  * Tells whether an open attempt for a requested VID/PID pair can match the
  * enumerated device.
  *
- * ESP-IDF 4.4 has no hub support, so the host lists at most one device. An
+ * The build leaves ESP-IDF's external hub support (CONFIG_USB_HOST_HUBS_SUPPORTED)
+ * off, so the host lists at most one device. An
  * attempt for a pair that differs from it can only time out, and for a pair a
  * vendor driver claims it would report a misleading vendor open failure.
  *

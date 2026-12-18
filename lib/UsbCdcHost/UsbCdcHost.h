@@ -19,12 +19,11 @@
 #include "UsbAttachDelayPolicy.h"
 #include "UsbDiagnosticMessages.h"
 
-extern "C"
-{
+// These headers declare their own C linkage. An extern "C" block around them would
+// break the C++ overloads of cdc_acm_host_open().
 #include "usb/usb_host.h"
 #include "usb/cdc_acm_host.h"
 #include "usb/usb_types_stack.h" // usb_device_desc_t
-}
 
 /**
  * USB host wrapper that connects one CDC-ACM or vendor (VCP, CH34x) serial

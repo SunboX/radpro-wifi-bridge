@@ -14,6 +14,7 @@
 #include "GmcMap/GmcMapLogRedaction.h"
 #include "GmcMap/GmcMapPortalLinks.h"
 #include "GmcMap/GmcMapPayload.h"
+#include "Network/ClientTimeout.h"
 #include "Publishing/HttpPublishResponse.h"
 #include "Runtime/CooperativePump.h"
 #include "Runtime/MillisDeadline.h"
@@ -329,7 +330,7 @@ void GmcMapPublisher::SendPortalForm(WiFiPortalService &portal, const String &me
 bool GmcMapPublisher::sendRequest(const String &query)
 {
     WiFiClient client;
-    client.setTimeout(10);
+    ClientTimeout::apply(client, 10000);
     if (!client.connect(kHost, kPort))
     {
         log_.println("GMCMap: connect failed.");
