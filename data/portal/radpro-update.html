@@ -10,6 +10,8 @@
         <style>
             [hidden] { display: none !important; }
             button:disabled { opacity: 0.45; cursor: not-allowed; }
+            #updateManual { margin: 16px 0; }
+            #updateManual summary { cursor: pointer; font-weight: 600; }
             .update-support--unsupported {
                 padding: 16px;
                 border: 1px solid #ffca28;
@@ -29,23 +31,40 @@
         <div class="wrap">
             <h1 data-i18n="T_PAGE_RADPRO_UPDATE">RadPro Detector Update</h1>
             <input type="hidden" id="csrfToken" value="{{CSRF_TOKEN}}" />
-            <p id="updateScope" hidden data-i18n="T_RADPRO_SCOPE">Update the connected detector to Rad Pro 3.1.1. Requires stable Rad Pro 3.0.2 or later (3.x) on Bosean FS-600, FS-1000, FS-5000 or GQ GMC-800.</p>
+            <p id="updateScope" hidden>Update the connected detector to the Rad Pro release this bridge firmware ships.</p>
             <section>
-                <dl><dt data-i18n="T_FIELD_MODEL">Model</dt><dd id="updateModel">—</dd>
-                    <dt data-i18n="T_FIELD_FIRMWARE">Firmware</dt><dd id="updateFirmware">—</dd></dl>
+                <dl class="ota-version-grid">
+                    <dt data-i18n="T_FIELD_MODEL">Model</dt>
+                    <dd id="updateModel">—</dd>
+                    <dt data-i18n="T_FIELD_FIRMWARE">Firmware</dt>
+                    <dd id="updateFirmware">—</dd>
+                    <dt data-i18n="T_RADPRO_LATEST">Latest Rad Pro release</dt>
+                    <dd>
+                        <a id="updateLatestLink" hidden target="_blank" rel="noopener"></a>
+                        <small id="updateLatestStatus" class="ota-latest-status"></small>
+                    </dd>
+                    <dt data-i18n="T_RADPRO_TARGET">Installable via bridge</dt>
+                    <dd id="updateTarget">—</dd>
+                </dl>
                 <p id="updateSupport" role="status" hidden></p>
+                <p id="updateAvailability" role="status" hidden></p>
                 <div id="updateInstallation" hidden>
                     <label for="updateLocale" data-i18n="T_RADPRO_LANGUAGE">Firmware language</label>
                     <select id="updateLocale" disabled></select>
-                    <p><a id="updateDownload" hidden data-i18n="T_RADPRO_DOWNLOAD">Download the official firmware file</a></p>
-                    <p data-i18n="T_RADPRO_SELECT">Download the file above, then select it here. The bridge checks its model, size and SHA-256 before entering the bootloader.</p>
-                    <input type="file" id="updateFile" accept=".bin" disabled />
                     <p data-i18n="T_RADPRO_POWER">Keep the detector and bridge powered and connected throughout the update. Measurements pause during flashing. An interrupted flash may need recovery with the upstream installer. Settings and log pages are not deliberately erased; back up important data first.</p>
-                    <p><a href="https://github.com/Gissio/radpro/blob/3.1.1/docs/legal.md" target="_blank" rel="noopener" data-i18n="T_RADPRO_TERMS">Rad Pro terms and conditions</a></p>
-                    <label class="toggle"><input type="checkbox" id="updateConfirm" /> <span data-i18n="T_RADPRO_CONFIRM">I accept the Rad Pro terms and want to install 3.1.1 on this detector.</span></label>
-                    <button type="button" id="updateStart" disabled data-i18n="T_RADPRO_START">Upload &amp; install on detector</button>
+                    <p><a id="updateTerms" href="https://github.com/Gissio/radpro/blob/main/docs/legal.md" target="_blank" rel="noopener" data-i18n="T_RADPRO_TERMS">Rad Pro terms and conditions</a></p>
+                    <label class="toggle"><input type="checkbox" id="updateConfirm" /> <span id="updateConfirmText">I accept the Rad Pro terms and want to install this release on this detector.</span></label>
+                    <p data-i18n="T_RADPRO_AUTO_HINT">The browser downloads the image for the selected language from the official Rad Pro installer on GitHub and uploads it to the bridge. The bridge checks model, size and SHA-256 before entering the bootloader.</p>
+                    <button type="button" id="updateAuto" disabled data-i18n="T_RADPRO_AUTO">Download &amp; install automatically</button>
+                    <details id="updateManual">
+                        <summary data-i18n="T_RADPRO_MANUAL">Manual upload</summary>
+                        <p><a id="updateDownload" hidden data-i18n="T_RADPRO_DOWNLOAD">Download the official firmware file</a></p>
+                        <p data-i18n="T_RADPRO_SELECT">Download the file above, then select it here. The bridge checks its model, size and SHA-256 before entering the bootloader.</p>
+                        <input type="file" id="updateFile" accept=".bin" disabled />
+                        <button type="button" id="updateStart" class="secondary" disabled data-i18n="T_RADPRO_START">Upload &amp; install on detector</button>
+                    </details>
                     <button type="button" id="updateRetry" hidden data-i18n="T_RADPRO_RETRY">Retry staged firmware</button>
-                    <button type="button" id="updateCancel" data-i18n="T_RADPRO_CANCEL">Discard staged upload</button>
+                    <button type="button" id="updateCancel" class="secondary" data-i18n="T_RADPRO_CANCEL">Discard staged upload</button>
                     <progress id="updateProgress" max="100" value="0" style="width:100%"></progress>
                     <p id="updateStatus" role="status" aria-live="polite"></p>
                 </div>
@@ -54,7 +73,7 @@
             <section>
                 <h2 data-i18n="T_RADPRO_OTHER">Other devices and recovery</h2>
                 <p data-i18n="T_RADPRO_UNSUPPORTED">FNIRSI GC-01, JOY-IT JT-RAD01 and GC-03 use vendor USB drive bootloaders; the upstream guides require Windows. FS2011 and YT-203B need an external programmer. These methods are not implemented by this bridge.</p>
-                <p><a href="https://github.com/Gissio/radpro/tree/3.1.1/docs/devices" target="_blank" rel="noopener" data-i18n="T_RADPRO_GUIDES">Device installation guides</a> · <a href="https://gissio.github.io/radpro-installer/" target="_blank" rel="noopener" data-i18n="T_RADPRO_RECOVERY">Official web installer / recovery</a></p>
+                <p><a id="updateGuides" href="https://github.com/Gissio/radpro/tree/main/docs/devices" target="_blank" rel="noopener" data-i18n="T_RADPRO_GUIDES">Device installation guides</a> · <a href="https://gissio.github.io/radpro-installer/" target="_blank" rel="noopener" data-i18n="T_RADPRO_RECOVERY">Official web installer / recovery</a></p>
             </section>
             <form action="/" method="get"><button type="submit" data-i18n="T_BUTTON_BACK">Back to Main Menu</button></form>
         </div>

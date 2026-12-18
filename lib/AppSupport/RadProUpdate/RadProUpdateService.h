@@ -7,6 +7,7 @@
 #include "DeviceManager.h"
 #include "DeviceInfo/DeviceInfoStore.h"
 #include "FirmwareCatalog.h"
+#include "SerialTrace.h"
 
 /**
  * Guarded Rad Pro detector firmware update. The portal uploads a pinned image
@@ -39,9 +40,10 @@ public:
 
     /**
      * Starts a new staged upload for the connected detector. Requires a
-     * supported model running stable Rad Pro 3.x (at least 3.0.2), a pinned
-     * image for @p locale that leaves the last flash page free, and LittleFS
-     * space for the image plus 8 KiB. Truncates the staging file.
+     * supported model running stable Rad Pro 3.x (at least 3.0.2 and not newer
+     * than RadProUpdate::kVersion), a pinned image for @p locale that leaves the
+     * last flash page free, and LittleFS space for the image plus 8 KiB.
+     * Truncates the staging file.
      *
      * @param locale Firmware language code (e.g. "en").
      * @param error  Receives a user-facing message on failure.
@@ -52,10 +54,12 @@ public:
     /**
      * Appends one chunk to the staging file. Chunks must arrive in order on the
      * same USB connection. The upload becomes "staged" when the last byte of
-     * the pinned image size has been written.
+     * the pinned image size has been written. A failed LittleFS write discards
+     * the upload (phase "idle", staging file deleted) and keeps the message,
+     * with errno and free LittleFS space, as the status error.
      *
      * @param offset Byte offset of the chunk; must equal the bytes uploaded so far.
-     * @param data   Chunk bytes.
+     * @param data   Chunk bytes; must not be null.
      * @param size   Chunk length, 1..3072 bytes, not beyond the image size.
      * @param error  Receives a user-facing message on failure.
      * @return False for an invalid chunk, a changed USB connection or a write error.
@@ -111,9 +115,10 @@ public:
     }
 
     /**
-     * Builds the portal status document: model, firmware, support flag, phase,
-     * progress (0..100), upload counters, the last error while no worker is
-     * running, and the available locales with upstream download links.
+     * Builds the portal status document: model, firmware, firmware locale, the
+     * catalog release (`version`), support flag, phase, progress (0..100),
+     * upload counters, the last error while no worker is running, and the
+     * available locales with commit-pinned upstream download links.
      *
      * @return JSON object text.
      */
@@ -138,8 +143,11 @@ private:
      * sequence; every USB read has a bounded timeout and fails when the USB
      * connection generation changes. Sets recoveryRequired_ once
      * `START bootloader` has been sent; only a fully verified update clears it.
+     * Records the bootloader bytes in trace_.
      *
-     * @param error Receives a user-facing message on failure.
+     * @param error Receives a user-facing message on failure. A failed sync or
+     *              Get ID names the step, the serial trace and the USB adapter
+     *              (RadProUpdate::formatHandshakeError()).
      * @return True when the new firmware reports the expected version and locale.
      */
     bool flash(String &error);
@@ -177,6 +185,14 @@ private:
      * @return True when the file matches the pin exactly.
      */
     bool validateImage(String &error);
+
+    /**
+     * Closes and deletes the staging file and returns to phase "idle". Must not
+     * be called while ownsUsb() is true, because the worker reads the file then.
+     *
+     * @param reason Status error to keep until the next upload starts; empty for none.
+     */
+    void discardUpload(const String &reason);
     UsbCdcHost &usb_;
     DeviceManager &manager_;
     DeviceInfoStore &info_;
@@ -194,4 +210,7 @@ private:
     std::atomic<bool> recoveryRequired_{false};
     std::atomic<const char *> phase_{"idle"};
     std::atomic<size_t> progress_{0};
+    // Bootloader handshake bytes of the last flash attempt; written only by the worker task while busy_.
+    // A member rather than a local keeps its 160 bytes off the 8 KiB worker stack.
+    RadProUpdate::SerialTrace trace_;
 };

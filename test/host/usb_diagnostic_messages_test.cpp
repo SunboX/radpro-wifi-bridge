@@ -30,6 +30,13 @@ void testFormatsOpenSuccess()
     assert(line == "USB diag: VCP open OK iface=1 VID=0x1A86 PID=0x55D4");
 }
 
+/** The CH34x chip version line prints the version byte in hex, or "unknown" when the request failed. */
+void testFormatsAdapterVersion()
+{
+    assert(UsbDiagnosticMessages::formatAdapterVersion(0x31) == "USB diag: CH34x chip version 0x31");
+    assert(UsbDiagnosticMessages::formatAdapterVersion(0) == "USB diag: CH34x chip version unknown");
+}
+
 /** The vendor open failure line carries the driver's error and a missing name. */
 void testFormatsVendorOpenFailure()
 {
@@ -49,6 +56,7 @@ int main()
     testFormatsObservedDeviceSummary();
     testFormatsOpenFailureSummary();
     testFormatsOpenSuccess();
+    testFormatsAdapterVersion();
     testFormatsVendorOpenFailure();
     std::cout << "usb diagnostic message tests passed\n";
     return 0;

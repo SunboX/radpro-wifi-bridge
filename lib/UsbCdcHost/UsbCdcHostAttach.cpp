@@ -17,6 +17,9 @@ using UsbCdcHostDetail::Ch34xVcpDriver;
 
 namespace
 {
+/** USB vendor ID of WCH (Nanjing Qinheng), maker of the CH34x adapters. */
+constexpr uint16_t kCh34xVid = 0x1A86;
+
 #if __has_include("usb/vcp_ch34x.hpp")
 /**
  * Constructs one vendor driver, as VCP::register_driver<T>() does, but lets
@@ -234,6 +237,20 @@ void UsbCdcHost::cdcTask()
                 connected_pid_ = pid;
                 ESP_LOGI(TAG, "CDC/VCP device opened (iface=%u, VID=0x%04X PID=0x%04X)", opened_intf_idx_, vid, pid);
                 emitDebugLine(UsbDiagnosticMessages::formatOpenSuccess("VCP", opened_intf_idx_, connected_vid_, connected_pid_));
+                adapter_version_ = 0;
+                if (vid == kCh34xVid)
+                {
+                    // Vendor IN request 0x5F returns the chip version in byte 0 (Linux drivers/usb/serial/ch341.c,
+                    // CH341_REQ_READ_VERSION). Line-coding support differs by version (Linux writes the LCR register
+                    // only from version 0x30), so the bootloader handshake reports it. Blocks for one control
+                    // transfer (CDC_ACM_CTRL_TIMEOUT_MS at most); a failure only leaves the version unknown.
+                    uint8_t version[2] = {};
+                    if (vcp_dev_->send_custom_request(0xC0, 0x5F, 0, 0, sizeof(version), version) == ESP_OK)
+                    {
+                        adapter_version_ = version[0];
+                    }
+                    emitDebugLine(UsbDiagnosticMessages::formatAdapterVersion(adapter_version_.load()));
+                }
                 (void)vcp_dev_->set_control_line_state(true, true);
                 cdc_acm_line_coding_t lc{};
                 lc.dwDTERate = target_baud_;

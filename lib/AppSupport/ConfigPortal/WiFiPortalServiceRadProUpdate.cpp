@@ -79,9 +79,9 @@ void WiFiPortalService::registerRadProUpdateRoutes()
         }
         else if (!strcmp(action, "start"))
         {
-            // The user must confirm the exact Rad Pro release being flashed (FirmwareCatalog.h ships 3.1.1);
-            // radpro-update.js sends it as CONFIRM_VERSION.
-            if (server.arg("confirm") != "3.1.1")
+            // The user must confirm the exact Rad Pro release being flashed (RadProUpdate::kVersion from
+            // FirmwareCatalog.h); radpro-update.js sends the version shown in the confirmation checkbox.
+            if (server.arg("confirm") != RadProUpdate::kVersion)
             {
                 error = "Explicit firmware confirmation required.";
             }
@@ -98,6 +98,12 @@ void WiFiPortalService::registerRadProUpdateRoutes()
         response["ok"] = ok;
         if (!ok)
         {
+            // Keep refusals in the web log; the page only shows the latest one. The messages carry no
+            // secrets (sizes, errno, LittleFS space, version and state descriptions only).
+            log_.print(F("[RadProUpdate] "));
+            log_.print(action);
+            log_.print(F(" refused: "));
+            log_.println(error);
             response["error"] = error;
         }
         String json;

@@ -37,7 +37,7 @@ The ESP32-S3 enumerates the detector as a vendor-specific CDC device, provides s
 -   **Home Assistant discovery** payloads so MQTT entities appear automatically once the bridge is online.
 -   **Prometheus metrics** at `/metrics` for radiation and battery readings, with device information labels. See [docs/prometheus.md](docs/prometheus.md) for scrape configuration and metric details.
 -   **OTA bridge firmware updates** via the web portal (or browser-based ESP Web Tools installer) so you can stay current without reflashing over USB.
--   **Experimental detector firmware updates** to Rad Pro 3.1.1 for compatible Bosean and GQ models, with image checks and readback verification. See [supported devices and manual testing](docs/radpro-detector-update.md).
+-   **Experimental detector firmware updates** to Rad Pro 3.2 for compatible Bosean and GQ models. The portal shows the latest Rad Pro release from GitHub and can download the matching image in the browser; manual uploads still work. Every image is checked against a compiled SHA-256 catalog and verified by readback. See [supported devices, data flow and manual testing](docs/radpro-detector-update.md).
 -   **RGB LED state machine** (WS2812 on GPIO 48) that communicates boot, Wi-Fi, USB, and error states without needing the serial console.
 
 ---
@@ -323,7 +323,7 @@ Retries, back-off, and duplicate suppression are handled inside `DeviceManager`.
 | `docs/mqtt-home-assistant.md`                                                                           | Detailed MQTT/Home Assistant setup guide.                                                                                                          |
 | `docs/opensensemap.md`, `docs/openradiation.md`, `docs/safecast.md`, `docs/gmcmap.md`, `docs/radmon.md` | Service-specific publishing guides and setup notes.                                                                                                |
 | `docs/web-install/`                                                                                     | Browser-based installer (ESP Web Tools) plus staged firmware bundle (`firmware/latest`).                                                           |
-| `tools/`                                                                                                | PlatformIO build hooks (`copy_firmware.py`, `create_ota_zip.py`, `auto_uploadfs.py`), the host test runner and the Home Assistant log archive app. |
+| `tools/`                                                                                                | PlatformIO build hooks (`arduino_framework_patches.py`, `copy_firmware.py`, `create_ota_zip.py`, `auto_uploadfs.py`), the host test runner, the Rad Pro image catalog generator (`update_radpro_catalog.py`) and the Home Assistant log archive app. |
 | `platformio.ini`                                                                                        | PlatformIO configuration targeting the ESP32-S3 DevKitC-1 with TinyUSB host support.                                                               |
 | `AGENTS.md`                                                                                             | Coding, testing and release rules for contributors and AI coding agents.                                                                           |
 

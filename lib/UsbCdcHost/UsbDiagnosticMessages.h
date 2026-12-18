@@ -118,6 +118,27 @@ inline String formatOpenFailureSummary(uint16_t vid,
 }
 
 /**
+ * Formats the diagnostic line with the chip version of a CH34x adapter.
+ * Called from the CDC task after a vendor open.
+ *
+ * @param version Version byte from vendor request 0x5F; 0 when the request failed.
+ * @return Line of at most 47 characters.
+ */
+inline String formatAdapterVersion(uint8_t version)
+{
+    char buffer[48];
+    if (version)
+    {
+        std::snprintf(buffer, sizeof(buffer), "USB diag: CH34x chip version 0x%02X", static_cast<unsigned>(version));
+    }
+    else
+    {
+        std::snprintf(buffer, sizeof(buffer), "USB diag: CH34x chip version unknown");
+    }
+    return String(buffer);
+}
+
+/**
  * Formats the diagnostic line for a successful open. Called from the CDC task.
  *
  * @param transport Driver label such as "VCP" or "CDC". Null prints "CDC".

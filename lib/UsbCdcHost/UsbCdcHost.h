@@ -374,6 +374,13 @@ public:
     uint16_t connectedPid() const { return connected_pid_; }
 
     /**
+     * @return Chip version of an open CH34x adapter (vendor request 0x5F, as
+     *         the Linux ch341 driver reads it), 0 for other adapters, when the
+     *         request failed, or when no device is open. Safe from any task.
+     */
+    uint8_t adapterVersion() const { return adapter_version_.load(); }
+
+    /**
      * @return Last USB host or CDC error recorded by begin(), teardown, or a
      *         failed close. ESP_OK after a clean begin().
      */
@@ -670,6 +677,8 @@ private:
 
     uint16_t connected_vid_ = 0;
     uint16_t connected_pid_ = 0;
+    // CH34x chip version read on the CDC task at open; cleared on disconnect.
+    std::atomic<uint8_t> adapter_version_{0};
     esp_err_t last_err_ = ESP_OK;
 
     // Post-connect settle time for first TX

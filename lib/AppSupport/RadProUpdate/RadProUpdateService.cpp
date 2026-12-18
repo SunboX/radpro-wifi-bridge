@@ -5,6 +5,7 @@
 #include <ArduinoJson.h>
 #include <mbedtls/sha256.h>
 #include <algorithm>
+#include <cerrno>
 
 namespace
 {
@@ -17,6 +18,7 @@ constexpr size_t kPageSize = 0x800;
 /**
  * AN3155 transport over the UsbCdcHost firmware session, bound to one USB
  * connection generation so a re-enumerated device is never written to.
+ * Records every exchanged byte in a SerialTrace for handshake diagnostics.
  */
 class UsbTransport : public RadProUpdate::Transport
 {
@@ -24,8 +26,10 @@ public:
     /**
      * @param usb        USB host with an active firmware session; must outlive the transport.
      * @param generation Connection generation captured at upload start.
+     * @param trace      Receives the exchanged bytes; must outlive the transport.
      */
-    UsbTransport(UsbCdcHost &usb, uint32_t generation) : usb_(usb), generation_(generation) {}
+    UsbTransport(UsbCdcHost &usb, uint32_t generation, RadProUpdate::SerialTrace &trace)
+        : usb_(usb), generation_(generation), trace_(trace) {}
 
     /**
      * @param data Bytes to send.
@@ -34,23 +38,45 @@ public:
      */
     bool write(const uint8_t *data, size_t size) override
     {
+        trace_.sent(data, size);
         return usb_.connectionGeneration() == generation_ && usb_.firmwareWrite(data, size);
     }
     /**
+     * Reads byte by byte within one total budget so the trace shows the bytes
+     * that did arrive before a timeout (firmwareRead() reports only success).
+     *
      * @param data    Destination buffer of at least @p size bytes.
      * @param size    Number of bytes to read.
-     * @param timeout Maximum wait (ms).
+     * @param timeout Maximum wait for all bytes (ms); elapsed time is wraparound-safe.
      * @return False on timeout or if the connection changed before or during the read.
      */
     bool read(uint8_t *data, size_t size, uint32_t timeout) override
     {
-        return usb_.connectionGeneration() == generation_ && usb_.firmwareRead(data, size, timeout) && usb_.connectionGeneration() == generation_;
+        const unsigned long started = millis();
+        size_t count = 0;
+        bool ok = usb_.connectionGeneration() == generation_;
+        while (ok && count < size)
+        {
+            const unsigned long elapsed = millis() - started;
+            ok = elapsed < timeout && usb_.firmwareRead(data + count, 1, timeout - elapsed);
+            if (ok)
+            {
+                ++count;
+            }
+        }
+        trace_.received(data, count);
+        if (!ok)
+        {
+            trace_.timeout();
+        }
+        return ok && usb_.connectionGeneration() == generation_;
     }
     /** Discards bytes already received in the firmware session. */
     void drain() override { usb_.firmwareDrain(); }
 private:
     UsbCdcHost &usb_;
     uint32_t generation_;
+    RadProUpdate::SerialTrace &trace_;
 };
 }
 
@@ -73,9 +99,10 @@ bool RadProUpdateService::beginUpload(const String &locale, String &error)
     const auto *model = RadProUpdate::findModel(snap.model.c_str());
     const auto *image = model ? RadProUpdate::findImage(*model, locale.c_str()) : nullptr;
     if (!usb_.isConnected() || !snap.deviceId.length() || !model || !image ||
-        !RadProUpdate::supportsFirmware(snap.firmware.c_str()))
+        !RadProUpdate::supportsFirmware(snap.firmware.c_str(), RadProUpdate::kVersion))
     {
-        error = "Requires a supported connected detector running stable Rad Pro 3.0.2 or later (3.x).";
+        error = String("Requires a supported connected detector running stable Rad Pro 3.0.2 or later (3.x), not newer than ") +
+                RadProUpdate::kVersion + ".";
         return false;
     }
     // Never include the final settings page in an update.
@@ -119,9 +146,25 @@ bool RadProUpdateService::uploadChunk(size_t offset, const uint8_t *data, size_t
         error = "Invalid chunk, offset, or changed USB connection.";
         return false;
     }
+    // File::write() is fwrite() on the LittleFS VFS (Arduino-ESP32 3.3.12 VFSFileImpl); a short
+    // count means the VFS write failed and errno holds the LittleFS error mapped by esp_littlefs.
+    // newlib buffers the stream, so the failing flash write may belong to bytes of an earlier chunk.
+    errno = 0;
     if (upload_.write(data, size) != size)
     {
-        error = "Staging write failed.";
+        const int writeErrno = errno;
+        // Measure space while the partial file still exists, i.e. the state the write failed in.
+        const size_t totalBytes = LittleFS.totalBytes();
+        const size_t usedBytes = LittleFS.usedBytes();
+        char message[RadProUpdate::kStagingWriteErrorSize];
+        RadProUpdate::formatStagingWriteError(message, sizeof(message), uploaded_, image_->size, writeErrno,
+                                              writeErrno ? strerror(writeErrno) : nullptr,
+                                              totalBytes > usedBytes ? totalBytes - usedBytes : 0, totalBytes);
+        error = message;
+        // The protocol cannot resume a partial upload: the page always starts over with begin.
+        // Drop the file now so the status shows the failure instead of an upload that stalls
+        // until the 120 s expiry, and so LittleFS space is free for the next attempt.
+        discardUpload(error);
         return false;
     }
     uploaded_ += size;
@@ -172,7 +215,7 @@ bool RadProUpdateService::validateImage(String &error)
     }
     if (count != image_->size || strcmp(hex, image_->sha256) != 0)
     {
-        error = "SHA-256 mismatch: use the official 3.1.1 image for this model and language.";
+        error = String("SHA-256 mismatch: use the official ") + RadProUpdate::kVersion + " image for this model and language.";
         return false;
     }
     return true;
@@ -222,6 +265,12 @@ bool RadProUpdateService::cancel(String &error)
         error = "Flashing cannot be cancelled. Retry the staged image or use the upstream installer for recovery.";
         return false;
     }
+    discardUpload("");
+    return true;
+}
+
+void RadProUpdateService::discardUpload(const String &reason)
+{
     if (upload_)
     {
         upload_.close();
@@ -230,8 +279,7 @@ bool RadProUpdateService::cancel(String &error)
     image_ = nullptr;
     uploaded_ = 0;
     phase_ = "idle";
-    error_ = "";
-    return true;
+    error_ = reason;
 }
 
 void RadProUpdateService::poll()
@@ -251,9 +299,7 @@ void RadProUpdateService::poll()
     }
     if (!ownsUsb() && upload_ && millis() - lastUploadMs_ > 120000)
     {
-        String error;
-        cancel(error);
-        error_ = "Upload expired; select the firmware again.";
+        discardUpload("Upload expired; select the firmware again.");
     }
 }
 
@@ -371,11 +417,16 @@ bool RadProUpdateService::flash(String &error)
         }
         delay(500);
     }
-    UsbTransport transport(usb_, generation_);
+    trace_.clear();
+    UsbTransport transport(usb_, generation_, trace_);
     RadProUpdate::Stm32Bootloader bootloader(transport);
-    if (!bootloader.sync() || !bootloader.identify(model_->productId))
+    const bool synced = bootloader.sync();
+    if (!synced || !bootloader.identify(model_->productId))
     {
-        error = "Bootloader did not respond with the expected chip ID. No erase was issued.";
+        char message[RadProUpdate::kHandshakeErrorSize];
+        RadProUpdate::formatHandshakeError(message, sizeof(message), synced, model_->productId, trace_.text(), usb_.connectedVid(),
+                                           usb_.connectedPid(), usb_.adapterVersion());
+        error = message;
         return false;
     }
     File file = LittleFS.open(kStagingFile, "r");
@@ -456,7 +507,7 @@ bool RadProUpdateService::flash(String &error)
     String line;
     usb_.firmwareDrain();
     if (!usb_.firmwareWrite(reinterpret_cast<const uint8_t *>(query), strlen(query)) ||
-        !readLine(line, 4000) || line.indexOf(String(";Rad Pro 3.1.1/") + image_->locale + ";") < 0)
+        !readLine(line, 4000) || line.indexOf(String(";Rad Pro ") + RadProUpdate::kVersion + "/" + image_->locale + ";") < 0)
     {
         error = "Installed firmware version could not be confirmed.";
         return false;
@@ -472,8 +523,11 @@ String RadProUpdateService::statusJson() const
     const auto *model = RadProUpdate::findModel(snap.model.c_str());
     doc["model"] = snap.model;
     doc["firmware"] = snap.firmware;
-    doc["version"] = "3.1.1";
-    doc["supported"] = usb_.isConnected() && snap.deviceId.length() && model && RadProUpdate::supportsFirmware(snap.firmware.c_str());
+    // Language of the running firmware; the portal preselects the matching image.
+    doc["locale"] = snap.locale;
+    doc["version"] = RadProUpdate::kVersion;
+    doc["supported"] = usb_.isConnected() && snap.deviceId.length() && model &&
+                       RadProUpdate::supportsFirmware(snap.firmware.c_str(), RadProUpdate::kVersion);
     doc["busy"] = busy();
     doc["recoveryRequired"] = recoveryRequired_.load();
     doc["phase"] = phase_.load();
@@ -487,17 +541,23 @@ String RadProUpdateService::statusJson() const
     if (model)
     {
         JsonArray locales = doc["locales"].to<JsonArray>();
+        char filename[RadProUpdate::kMaxDownloadUrlSize];
+        char url[RadProUpdate::kMaxDownloadUrlSize];
         for (const auto &image : RadProUpdate::images)
         {
-            if (strcmp(image.environment, model->environment))
+            // Skip other models and (never expected with kMaxDownloadUrlSize) names that do not fit.
+            if (strcmp(image.environment, model->environment) ||
+                !RadProUpdate::formatFilename(image, filename, sizeof(filename)) ||
+                !RadProUpdate::formatDownloadUrl(image, url, sizeof(url)))
             {
                 continue;
             }
             JsonObject entry = locales.add<JsonObject>();
             entry["locale"] = image.locale;
             entry["size"] = image.size;
-            entry["filename"] = String("radpro-") + image.environment + "-" + image.locale + "-3.1.1.bin";
-            entry["url"] = String("https://gissio.github.io/radpro-installer/") + image.environment + "/firmware/" + entry["filename"].as<String>();
+            // ArduinoJson copies char arrays, so the buffers may be reused for the next entry.
+            entry["filename"] = filename;
+            entry["url"] = url;
         }
     }
     String json;

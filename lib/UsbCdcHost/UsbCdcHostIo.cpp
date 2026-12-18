@@ -298,6 +298,7 @@ void UsbCdcHost::onDevEvent(const cdc_acm_host_dev_event_data_t *event)
         // can return and drain the canceled transfer callbacks.
         disconnect_pending_ = true;
         connected_vid_ = connected_pid_ = 0;
+        adapter_version_ = 0;
         ready_after_tick_ = 0;
         emitDebugLine("USB diag: CDC device disconnected");
         if (on_disconnected_)
