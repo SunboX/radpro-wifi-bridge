@@ -788,6 +788,36 @@ inline void advanceMillis(unsigned long delta)
     g_test_millis += delta;
 }
 
+/** Whether the SNTP client runs; configTime() starts it. Shared with the esp_sntp.h shim. */
+inline bool g_test_sntp_enabled = false;
+/** Number of configTime() calls. */
+inline int g_test_config_time_calls = 0;
+/** First server name passed to the last configTime() call; nullptr before the first call. */
+inline const char *g_test_config_time_server = nullptr;
+
+/**
+ * Stands in for the Arduino-ESP32 `configTime()`, which (re)starts the SNTP client.
+ *
+ * Records the call and marks the client as running. Unlike the real call, it leaves the TZ
+ * environment variable alone, so a test can tell whether the code under test changes TZ itself.
+ * @param gmtOffset_sec Offset of the local time zone to UTC in seconds.
+ * @param daylightOffset_sec Daylight saving offset in seconds.
+ * @param server1 First NTP server name.
+ * @param server2 Second NTP server name, may be nullptr.
+ * @param server3 Third NTP server name, may be nullptr.
+ */
+inline void configTime(long gmtOffset_sec, int daylightOffset_sec, const char *server1, const char *server2 = nullptr,
+                       const char *server3 = nullptr)
+{
+    (void)gmtOffset_sec;
+    (void)daylightOffset_sec;
+    (void)server2;
+    (void)server3;
+    ++g_test_config_time_calls;
+    g_test_config_time_server = server1;
+    g_test_sntp_enabled = true;
+}
+
 /**
  * Stands in for the Arduino `delay()`.
  *

@@ -7,12 +7,7 @@
 #include <esp_sntp.h>
 
 #include "Logging/DebugLogStream.h"
-
-namespace
-{
-constexpr time_t kMinValidEpoch = 1704067200; // 2024-01-01
-constexpr unsigned long kRetryMs = 10000;
-}
+#include "Time/TimeSyncPolicy.h"
 
 TimeSync::TimeSync(DebugLogStream &log)
     : log_(log)
@@ -21,83 +16,68 @@ TimeSync::TimeSync(DebugLogStream &log)
 
 void TimeSync::startSntp()
 {
-    if (sntpStarted_)
-    {
-        return;
-    }
-
-    setenv("TZ", "UTC", 1);
-    tzset();
     sntp_set_sync_mode(SNTP_SYNC_MODE_IMMED);
     sntp_set_sync_interval(6UL * 60UL * 60UL * 1000UL);
+    // Arduino-ESP32 3.3.12 configTime(0, 0, ...) also sets TZ to "UTC0DST0", which is UTC. Nothing else
+    // may set TZ: newlib's setenv() keeps the old string when the new value is longer, so switching
+    // between "UTC" and "UTC0DST0" on every retry lost about 20 bytes of heap each time.
     configTime(0, 0, "pool.ntp.org", "time.nist.gov", "time.google.com");
     sntpStarted_ = true;
-    lastKickMs_ = millis();
-    log_.println(F("NTP sync requested (pool.ntp.org/time.nist.gov/time.google.com)."));
+    lastRequestMs_ = millis();
 }
 
-bool TimeSync::hasValidRtc() const
+void TimeSync::restartSntp()
 {
-    return time(nullptr) >= kMinValidEpoch;
+    // ESP-IDF 5.5.5 sntp_restart() stops and starts the running client in the tcpip task, as
+    // configTime() does, but leaves the servers and TZ alone. It returns false if the client is stopped.
+    if (!esp_sntp_restart())
+    {
+        startSntp();
+        return;
+    }
+    lastRequestMs_ = millis();
 }
 
-void TimeSync::markSynced(time_t now)
+void TimeSync::logTime(const char *label, time_t now)
 {
-    synced_ = true;
-    waitLogged_ = false;
-    lastSyncEpoch_ = now;
-
     struct tm tmInfo;
     gmtime_r(&now, &tmInfo);
     char buf[32];
     strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S UTC", &tmInfo);
-    log_.print("Time synchronized: ");
+    log_.print(label);
     log_.println(buf);
-}
-
-void TimeSync::requestResync()
-{
-    synced_ = false;
-    waitLogged_ = false;
-    sntpStarted_ = false;
-    lastKickMs_ = 0;
 }
 
 void TimeSync::loop(bool wifiConnected)
 {
-    if (synced_ && hasValidRtc())
+    // The status reads "completed" once per answer, so it is only queried until the first one.
+    if (sntpStarted_ && !ntpAnswered_ && sntp_get_sync_status() == SNTP_SYNC_STATUS_COMPLETED)
     {
-        return;
+        ntpAnswered_ = true;
+        logTime("Time synchronized: ", time(nullptr));
     }
 
-    time_t now = time(nullptr);
-    if (now >= kMinValidEpoch)
+    const time_t now = time(nullptr);
+    if (!clockUsable_ && TimeSyncPolicy::isClockUsable(now))
     {
-        markSynced(now);
-        return;
+        clockUsable_ = true;
+        if (!ntpAnswered_)
+        {
+            logTime("Clock kept across the restart, not yet confirmed by NTP: ", now);
+        }
     }
 
-    if (!wifiConnected)
+    switch (TimeSyncPolicy::nextNtpAction(wifiConnected, sntpStarted_, ntpAnswered_, clockUsable_, millis() - lastRequestMs_))
     {
-        return;
-    }
-
-    // Unsigned subtraction keeps the retry spacing correct across millis() wraparound.
-    if (!sntpStarted_)
-    {
+    case TimeSyncPolicy::NtpAction::Start:
         startSntp();
-    }
-    else if (sntp_get_sync_status() == SNTP_SYNC_STATUS_RESET &&
-             millis() - lastKickMs_ >= kRetryMs)
-    {
+        log_.println(F("NTP sync requested (pool.ntp.org/time.nist.gov/time.google.com)."));
+        break;
+    case TimeSyncPolicy::NtpAction::Restart:
+        restartSntp();
         log_.println(F("NTP sync retry…"));
-        configTime(0, 0, "pool.ntp.org", "time.nist.gov", "time.google.com");
-        lastKickMs_ = millis();
-    }
-
-    if (!waitLogged_)
-    {
-        log_.println(F("Waiting for NTP time sync…"));
-        waitLogged_ = true;
+        break;
+    case TimeSyncPolicy::NtpAction::None:
+        break;
     }
 }

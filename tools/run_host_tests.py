@@ -19,6 +19,7 @@ EXTRA_SOURCES = {
     "device_manager_reply_sync_test": ["lib/DeviceManager/DeviceManager.cpp", "lib/DeviceManager/DeviceManagerReplies.cpp"],
     "device_info_prometheus_test": ["lib/AppSupport/DeviceInfo/DeviceInfoPage.cpp", "lib/AppSupport/DeviceInfo/DeviceInfoStore.cpp"],
     "led_controller_test": ["lib/AppSupport/Led/LedController.cpp"],
+    "time_sync_test": ["lib/AppSupport/Time/TimeSync.cpp", "lib/AppSupport/Logging/DebugLogStream.cpp"],
     "openradiation_settings_persistence_test": ["lib/AppSupport/AppConfig/AppConfig.cpp"],
     "usb_recovery_settings_test": ["lib/AppSupport/AppConfig/AppConfig.cpp"],
     "safecast_settings_persistence_test": ["lib/AppSupport/AppConfig/AppConfig.cpp"],
@@ -80,6 +81,8 @@ def main():
             command = [args.cxx, "-std=c++17", "-DF(x)=x"]
             if name == "debug_log_stream_test":
                 command += ["-Dgettimeofday=radpro_test_gettimeofday"]
+            if name == "time_sync_test":
+                command += ["-Dtime=radpro_test_time"]
             if args.sdk:
                 command += ["-isysroot", args.sdk]
             command += [arg for directory in dirs for arg in ("-I", str(directory))]

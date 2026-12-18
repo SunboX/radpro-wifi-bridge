@@ -12,8 +12,10 @@
 class DebugLogStream;
 
 /**
- * Sets the system clock to UTC through SNTP and reports when it is valid.
+ * Sets the system clock to UTC through SNTP and reports when it is usable.
  *
+ * SNTP is started once per boot, also when the RTC kept the clock across a software reset (see
+ * TimeSyncPolicy.h). lwIP then repeats the query every 6 hours on its own.
  * Non-blocking; driven from the Arduino loop task.
  */
 class TimeSync
@@ -29,54 +31,48 @@ public:
     /**
      * Advances synchronization by one step.
      *
-     * Marks the clock synced once it reads 2024-01-01 or later. While Wi-Fi is
-     * connected and the clock is not valid, starts SNTP once and re-requests
-     * it every 10000 ms while SNTP reports no sync. Sets the process time zone
-     * to UTC when SNTP starts. Never blocks.
+     * Starts SNTP as soon as Wi-Fi is connected and restarts it every 10000 ms
+     * while the clock is still unusable. Logs once when the clock becomes
+     * usable and once when the first NTP answer arrives. The first start sets
+     * the process time zone (TZ) to UTC through configTime(); restarts leave
+     * TZ alone. Never blocks.
      *
      * @param wifiConnected Whether the Wi-Fi station is connected.
      */
     void loop(bool wifiConnected);
 
     /**
-     * Reports whether a valid time was observed.
+     * Reports whether the clock can be used. It may still be off by minutes
+     * after a software reset until the first NTP answer arrives.
      *
      * @return true after the clock was seen at 2024-01-01 or later.
      */
-    bool synced() const { return synced_; }
-
-    /**
-     * Returns when the clock was first seen valid.
-     *
-     * @return Unix time in seconds, or 0 before the first sync.
-     */
-    time_t lastSyncEpoch() const { return lastSyncEpoch_; }
-
-    /** Forgets the sync state so the next loop() restarts SNTP. */
-    void requestResync();
+    bool synced() const { return clockUsable_; }
 
 private:
-    /** Configures SNTP (immediate mode, 6 h interval, three public servers) and starts it. */
+    /**
+     * Configures SNTP (immediate mode, 6 h interval, three public servers, TZ set to UTC) and starts it.
+     * Records the request time for the retry interval.
+     */
     void startSntp();
 
     /**
-     * Checks the system clock.
-     *
-     * @return true when the clock reads 2024-01-01 or later.
+     * Restarts the running SNTP client without configuring it again, so the retry never touches TZ.
+     * Falls back to startSntp() when the client is not running. Records the request time.
      */
-    bool hasValidRtc() const;
+    void restartSntp();
 
     /**
-     * Records a valid clock and logs it.
+     * Logs a time in UTC.
      *
-     * @param now Current Unix time in seconds.
+     * @param label Text in front of the time; must not be null.
+     * @param now Unix time in seconds.
      */
-    void markSynced(time_t now);
+    void logTime(const char *label, time_t now);
 
     DebugLogStream &log_;
-    bool sntpStarted_ = false;
-    bool synced_ = false;
-    bool waitLogged_ = false;
-    unsigned long lastKickMs_ = 0;
-    time_t lastSyncEpoch_ = 0;
+    bool sntpStarted_ = false;        ///< SNTP was started since boot.
+    bool ntpAnswered_ = false;        ///< An NTP server answered since boot.
+    bool clockUsable_ = false;        ///< The clock was seen at 2024-01-01 or later.
+    unsigned long lastRequestMs_ = 0; ///< millis() of the last SNTP start; only valid when sntpStarted_ is true.
 };
