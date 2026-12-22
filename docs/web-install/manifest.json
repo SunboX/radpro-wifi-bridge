@@ -1,6 +1,6 @@
 {
     "name": "RadPro WiFi Bridge",
-    "version": "1.15.30",
+    "version": "2.0.0",
     "builds": [
         {
             "chipFamily": "ESP32-S3",
