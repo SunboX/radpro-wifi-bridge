@@ -197,6 +197,24 @@ inline bool formatStagingWriteError(char *out, size_t size, size_t offset, size_
                                 static_cast<unsigned>(freeBytes), static_cast<unsigned>(totalBytes));
     return length >= 0 && static_cast<size_t>(length) < size;
 }
+/**
+ * Decides whether a failed update has to release the detector.
+ *
+ * After a failure behind `START bootloader` the bridge keeps USB reserved so the
+ * staged image can be retried. That retry is bound to the USB connection of the
+ * upload. Once the detector is unplugged or enumerated again, no retry can ever
+ * succeed, and holding on would block telemetry, settings and bridge updates
+ * until the bridge loses power.
+ *
+ * @param busy             True while the update worker runs or was not reaped yet.
+ * @param recoveryRequired True after a failure that may have left the detector in its bootloader.
+ * @param sameConnection   True while the USB connection of the upload still exists.
+ * @return True when the retry session is over and USB must be handed back.
+ */
+constexpr bool recoverySessionEnded(bool busy, bool recoveryRequired, bool sameConnection)
+{
+    return recoveryRequired && !busy && !sameConnection;
+}
 /** Buffer size that fits every message formatHandshakeError() produces with a full SerialTrace. */
 static constexpr size_t kHandshakeErrorSize = 320;
 /**

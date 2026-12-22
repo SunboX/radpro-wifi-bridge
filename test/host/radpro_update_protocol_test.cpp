@@ -52,7 +52,204 @@ struct Fake : RadProUpdate::Transport
 
     /** Does nothing; there is no pending input to discard. */
     void drain() override {}
+
+    /**
+     * Accepts every frame format; the scripted replies do not depend on it.
+     * @return Always true.
+     */
+    bool setEvenParity(bool) override { return true; }
 };
+
+/**
+ * STM32 ROM bootloader behind a serial line that is modelled bit by bit, so that a receiver with the
+ * wrong frame format misreads replies the way a real adapter does. Baud rate and host-to-ROM bytes
+ * are always received correctly.
+ */
+struct UartRom : RadProUpdate::Transport
+{
+    bool romParity = true;      ///< Frame format of the ROM: true for 8E1, false for 8N1.
+    bool adapterParity = true;  ///< Frame format of the USB adapter.
+    bool answers = true;        ///< False for a detector that never replies.
+    bool acceptsFormat = true;  ///< Result of setEvenParity().
+    uint16_t productId = 0x435; ///< Chip ID that Get ID reports.
+    int formatChanges = 0;      ///< Number of setEvenParity() calls.
+    std::vector<uint8_t> commands; ///< Command bytes the ROM accepted.
+    std::deque<uint8_t> received;  ///< Bytes as the adapter decoded them.
+    bool synced = false;
+    int pending = -1; ///< First byte of an incomplete command, or -1.
+
+    /**
+     * Puts a back-to-back reply on the line in the ROM's format and decodes it in the adapter's.
+     * @param bytes Reply bytes.
+     */
+    void reply(const std::vector<uint8_t> &bytes)
+    {
+        std::vector<int> line{1}; // Idle level.
+        for (const uint8_t byte : bytes)
+        {
+            int ones = 0;
+            line.push_back(0);
+            for (int bit = 0; bit < 8; ++bit)
+            {
+                line.push_back((byte >> bit) & 1);
+                ones += (byte >> bit) & 1;
+            }
+            if (romParity)
+            {
+                line.push_back(ones % 2);
+            }
+            line.push_back(1);
+        }
+        line.insert(line.end(), 24, 1);
+        const size_t frame = adapterParity ? 11 : 10;
+        for (size_t i = 1; i + frame <= line.size(); ++i)
+        {
+            if (line[i] != 0 || line[i - 1] != 1)
+            {
+                continue; // A frame starts with a falling edge.
+            }
+            uint8_t value = 0;
+            for (int bit = 0; bit < 8; ++bit)
+            {
+                value |= static_cast<uint8_t>(line[i + 1 + bit] << bit);
+            }
+            received.push_back(value);
+            i += frame - 1; // Continue after the stop bit, whatever its level was.
+        }
+    }
+
+    /**
+     * Feeds bytes to the ROM: 0x7F synchronizes once, later bytes form command/complement pairs.
+     * @param data Bytes; must not be null when @p size is non-zero.
+     * @param size Number of bytes.
+     * @return Always true.
+     */
+    bool write(const uint8_t *data, size_t size) override
+    {
+        for (size_t i = 0; answers && i < size; ++i)
+        {
+            if (!synced)
+            {
+                synced = data[i] == 0x7f;
+                reply({static_cast<uint8_t>(synced ? 0x79 : 0x1f)});
+            }
+            else if (pending < 0)
+            {
+                pending = data[i];
+            }
+            else
+            {
+                const bool valid = (pending ^ data[i]) == 0xff;
+                if (valid)
+                {
+                    commands.push_back(static_cast<uint8_t>(pending));
+                }
+                if (valid && pending == 0x02)
+                {
+                    reply({0x79, 1, static_cast<uint8_t>(productId >> 8), static_cast<uint8_t>(productId), 0x79});
+                }
+                else
+                {
+                    reply({0x1f});
+                }
+                pending = -1;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Pops decoded bytes. The timeout is ignored.
+     * @param data Destination buffer of at least @p size bytes.
+     * @param size Number of bytes to read.
+     * @return False without consuming any when fewer than @p size bytes are available.
+     */
+    bool read(uint8_t *data, size_t size, uint32_t) override
+    {
+        if (received.size() < size)
+        {
+            return false;
+        }
+        for (size_t i = 0; i < size; ++i)
+        {
+            data[i] = received.front();
+            received.pop_front();
+        }
+        return true;
+    }
+
+    /** Discards all decoded bytes. */
+    void drain() override { received.clear(); }
+
+    /**
+     * Changes the adapter's frame format when acceptsFormat is set.
+     * @param even True for 8E1, false for 8N1.
+     * @return acceptsFormat.
+     */
+    bool setEvenParity(bool even) override
+    {
+        ++formatChanges;
+        if (acceptsFormat)
+        {
+            adapterParity = even;
+        }
+        return acceptsFormat;
+    }
+};
+
+/**
+ * Verifies the bootloader handshake: a ROM in 8E1 is identified without a format change, a ROM that kept
+ * the application's 8N1 is identified after one switch, and a silent ROM, another chip, or an adapter
+ * that refuses the switch never counts as ready. Only Get ID is ever sent.
+ */
+void testHandshakeFrameFormat()
+{
+    using namespace RadProUpdate;
+    {
+        UartRom io;
+        assert(Stm32Bootloader(io).connect(0x435) == Handshake::Ready);
+        assert(io.formatChanges == 0 && io.adapterParity);
+        assert(io.commands == std::vector<uint8_t>({0x02}));
+    }
+    {
+        // Bytes captured from an FS-5000 on Rad Pro 3.1.1: ACK, ACK, then 0x40 in place of N = 1.
+        UartRom io;
+        io.romParity = false;
+        const uint8_t sync = 0x7f;
+        const uint8_t getId[] = {0x02, 0xfd};
+        io.write(&sync, 1);
+        io.write(getId, 2);
+        assert(io.received.size() >= 3 && io.received[0] == 0x79 && io.received[1] == 0x79 && io.received[2] == 0x40);
+    }
+    {
+        UartRom io;
+        io.romParity = false;
+        assert(Stm32Bootloader(io).connect(0x435) == Handshake::Ready);
+        assert(io.formatChanges == 1 && !io.adapterParity && io.received.empty());
+        assert(io.commands == std::vector<uint8_t>({0x02, 0x02}));
+    }
+    for (const bool parity : {true, false})
+    {
+        UartRom io;
+        io.romParity = parity;
+        io.productId = 0x460;
+        assert(Stm32Bootloader(io).connect(0x435) == Handshake::NotIdentified);
+        assert(io.formatChanges == (parity ? 0 : 1)); // A readable reply from another chip is final.
+    }
+    {
+        UartRom io;
+        io.answers = false;
+        assert(Stm32Bootloader(io).connect(0x435) == Handshake::NoSync);
+        assert(io.formatChanges == 0 && io.commands.empty());
+    }
+    {
+        UartRom io;
+        io.romParity = false;
+        io.acceptsFormat = false;
+        assert(Stm32Bootloader(io).connect(0x435) == Handshake::NotIdentified);
+        assert(io.commands == std::vector<uint8_t>({0x02}));
+    }
+}
 
 /**
  * Verifies release parsing and ordering: two- and three-component releases parse, a missing patch
@@ -251,9 +448,22 @@ void testHandshakeError()
 }
 
 /**
+ * Verifies when a failed update hands USB back: only after the worker finished, when a recovery is pending,
+ * and once the USB connection of the upload is gone. The original connection keeps the retry available.
+ */
+void testRecoverySessionEnd()
+{
+    using RadProUpdate::recoverySessionEnded;
+    assert(recoverySessionEnded(false, true, false));
+    assert(!recoverySessionEnded(false, true, true));  // Retry is still possible.
+    assert(!recoverySessionEnded(true, true, false));  // The worker still owns USB and the staged file.
+    assert(!recoverySessionEnded(false, false, false)); // Unplugged without a failed update.
+}
+
+/**
  * Verifies the Rad Pro update catalog and the STM32 ROM bootloader protocol: unsupported models and
  * firmware versions are refused, every catalog image fits its model's flash and has a SHA-256, locale
- * lookups reject path traversal, identify() checks the product ID, extended and standard erase, write,
+ * lookups reject path traversal, identify() checks the product ID, connect() finds the ROM's frame format, extended and standard erase, write,
  * and read commands send the documented frames with XOR checksums, invalid addresses or lengths are
  * rejected before sending, no payload follows a NACK, and a missing ACK fails go().
  * @return 0 when every assertion passes; a failed assertion aborts the process.
@@ -271,6 +481,8 @@ int main()
     testStagingWriteError();
     testSerialTrace();
     testHandshakeError();
+    testHandshakeFrameFormat();
+    testRecoverySessionEnd();
     for (const auto &model : models)
     {
         const auto *image = findImage(model, "de");

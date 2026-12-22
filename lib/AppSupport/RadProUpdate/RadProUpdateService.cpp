@@ -15,6 +15,8 @@ constexpr const char *kStagingFile = "/radpro-update.bin";
 constexpr uint32_t kFlashBase = 0x08000000;
 /** Flash page size used for erase and for the reserved settings page (bytes). */
 constexpr size_t kPageSize = 0x800;
+/** Baud rate for the STM32 ROM bootloader (bit/s), as in the upstream installer. */
+constexpr uint32_t kBootloaderBaud = 57600;
 /**
  * AN3155 transport over the UsbCdcHost firmware session, bound to one USB
  * connection generation so a re-enumerated device is never written to.
@@ -73,6 +75,16 @@ public:
     }
     /** Discards bytes already received in the firmware session. */
     void drain() override { usb_.firmwareDrain(); }
+
+    /**
+     * @param even True for 8E1, false for 8N1; the baud rate stays at kBootloaderBaud.
+     * @return False if the connection changed or the adapter refused the setting.
+     */
+    bool setEvenParity(bool even) override
+    {
+        return usb_.connectionGeneration() == generation_ && usb_.setFirmwareLineCoding(kBootloaderBaud, even);
+    }
+
 private:
     UsbCdcHost &usb_;
     uint32_t generation_;
@@ -297,6 +309,19 @@ void RadProUpdateService::poll()
             }
         }
     }
+    if (RadProUpdate::recoverySessionEnded(busy_, recoveryRequired_, sameConnection()))
+    {
+        // Should the detector still be in its ROM bootloader, polling cannot change its flash: erase and
+        // write need a command with its complement byte plus a checksummed address, not ASCII requests.
+        recoveryRequired_ = false;
+        discardUpload(String("The USB connection changed, so the failed update cannot be retried. Start it again. Last error: ") +
+                      error_);
+        info_.clearLiveData();
+        if (resumeManager_)
+        {
+            manager_.start();
+        }
+    }
     if (!ownsUsb() && upload_ && millis() - lastUploadMs_ > 120000)
     {
         discardUpload("Upload expired; select the firmware again.");
@@ -396,7 +421,7 @@ bool RadProUpdateService::flash(String &error)
         }
         delay(500);
     }
-    if (!usb_.setFirmwareLineCoding(57600, true))
+    if (!usb_.setFirmwareLineCoding(kBootloaderBaud, true))
     {
         error = "USB adapter cannot configure 57600 baud, 8E1.";
         return false;
@@ -420,9 +445,10 @@ bool RadProUpdateService::flash(String &error)
     trace_.clear();
     UsbTransport transport(usb_, generation_, trace_);
     RadProUpdate::Stm32Bootloader bootloader(transport);
-    const bool synced = bootloader.sync();
-    if (!synced || !bootloader.identify(model_->productId))
+    const RadProUpdate::Handshake handshake = bootloader.connect(model_->productId);
+    if (handshake != RadProUpdate::Handshake::Ready)
     {
+        const bool synced = handshake != RadProUpdate::Handshake::NoSync;
         char message[RadProUpdate::kHandshakeErrorSize];
         RadProUpdate::formatHandshakeError(message, sizeof(message), synced, model_->productId, trace_.text(), usb_.connectedVid(),
                                            usb_.connectedPid(), usb_.adapterVersion());

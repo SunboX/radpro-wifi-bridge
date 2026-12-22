@@ -3,12 +3,13 @@
 The **RadPro Detector Update** menu entry updates the connected radiation detector.
 The existing **Firmware Update** entry updates the ESP32 bridge.
 
-This implementation targets **Rad Pro 3.2**. Flashing support is implemented but
-requires physical testing on each model.
+This implementation targets **Rad Pro 3.2**. It has been tested on one FS-5000
+(3.1.1 to 3.2, German); the other models still require physical testing.
 
 | Detector | Through this bridge | Prerequisite / alternative |
 | --- | --- | --- |
-| Bosean FS-600, FS-1000, FS-5000 | Implemented; hardware validation pending | Stable Rad Pro 3.0.2+ (3.x), supported USB serial adapter |
+| Bosean FS-5000 | Implemented; tested once (3.1.1 to 3.2) | Stable Rad Pro 3.0.2+ (3.x), supported USB serial adapter |
+| Bosean FS-600, FS-1000 | Implemented; hardware validation pending | Stable Rad Pro 3.0.2+ (3.x), supported USB serial adapter |
 | GQ GMC-800 | Implemented; hardware validation pending | Stable Rad Pro 3.0.2+ (3.x); CH340 DTR/RTS control required |
 | GQ GMC-800V2 | Unavailable | Reports its own model name; upstream installs it through its USB drive bootloader |
 | FNIRSI GC-01 / JOY-IT JT-RAD01 | Unavailable | Upstream vendor USB drive installation procedure; hardware variants need different images |
@@ -72,7 +73,9 @@ manual upload.
 4. Click **Download & install automatically**, or open **Manual upload**,
    download the linked official `.bin` file, select that same file and click
    **Upload & install on detector**. Keep both devices powered and connected.
-5. Wait for **Rad Pro 3.2 verified** and check that telemetry resumes.
+5. Wait for **Rad Pro 3.2 verified**. The FS-5000 restarts switched off, so its
+   display stays dark: hold its OK key to switch it on, then check that telemetry
+   resumes.
 
 The browser uploads small, ordered chunks to a LittleFS staging file. No detector
 commands are sent by upload or cancel. The server checks the full file against a
@@ -91,12 +94,16 @@ An image from another release, model, or language is rejected.
    rewrites the generated block of `FirmwareCatalog.h`.
 3. Run the host tests and `pio run`, then test on hardware before a release.
 
-Before erasing, the bridge rechecks the detector identity, checks the STM32 product
-ID and probes read access. It uses 57600 baud / 8E1, erases only the pages covered
-by the firmware, writes blocks in reverse order (vector table last), and reads
-every block back. No mass erase or readout-unprotect command is implemented.
-The detector's settings and log pages are not deliberately erased, matching the
-upstream installer's non-factory-reset flow; back up important data beforehand.
+Before erasing, the bridge rechecks the detector identity, checks the STM32
+product ID and probes read access. It uses 57600 baud / 8E1 and falls back to
+8N1 when the chip ID reply is unreadable: Rad Pro jumps to the ROM bootloader
+without resetting its serial port, so the ROM can keep answering without a
+parity bit (seen on an FS-5000 with Rad Pro 3.1.1). The chip ID has to match in
+either format. The update erases only the pages covered by the firmware, writes
+blocks in reverse order (vector table last), and reads every block back. No mass
+erase or readout-unprotect command is implemented. The detector's settings and
+log pages are not deliberately erased, matching the upstream installer's
+non-factory-reset flow; back up important data beforehand.
 
 Telemetry and outgoing measurement publishers pause while flashing. USB recovery
 restarts, bridge OTA, portal restart and application-settings POSTs are inhibited
@@ -115,7 +122,9 @@ Flashing cannot be cancelled after bootloader entry. Following an error,
 the portal retains the verified staged file and offers **Retry staged firmware**
 when the original USB connection is still present. Telemetry remains paused while
 the detector may be in its bootloader. Never substitute a different detector on
-that connection: a disconnect/reconnect invalidates the upload session.
+that connection: a disconnect/reconnect invalidates the upload session. The
+bridge then releases the detector, resumes telemetry and keeps the last error on
+the page; start the update again from the beginning.
 
 After `START bootloader` is acknowledged, Rad Pro switches off the display and
 jumps to the STM32 system bootloader. If the bridge then gets no valid answer,
@@ -124,9 +133,11 @@ it stops before any erase with `Bootloader did not answer the sync byte …` or
 contains the bytes exchanged (`>` sent, `<` received, hex, `<timeout` for a
 missing reply) and the USB adapter with its CH34x chip version. The detector
 application is still intact, but the detector stays in its bootloader with the
-display off and does not react to its keys. Retry from the page, or connect the
-detector to a computer and use the official web installer: it detects a detector
-in its system bootloader and installs the release directly.
+display off and does not react to its keys. Retry from the page, or unplug the
+USB cable: in the one case seen so far, an FS-5000 ran its old firmware again
+after it was plugged into a computer. The official web installer may not
+recognize a detector in this state, because it expects the chip ID in 8E1; it
+works again once Rad Pro runs.
 
 If retry cannot recover the detector, connect it directly to a computer and use
 the official web installer or the hardware-specific recovery guide. Bridge resets

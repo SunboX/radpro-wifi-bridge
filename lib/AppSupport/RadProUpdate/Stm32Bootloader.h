@@ -41,6 +41,22 @@ public:
 
     /** Discards any bytes already received. */
     virtual void drain() = 0;
+
+    /**
+     * Switches the frame format between 8E1 and 8N1 and keeps the baud rate.
+     *
+     * @param even True for even parity (8E1), false for no parity (8N1).
+     * @return True when the serial adapter accepted the setting.
+     */
+    virtual bool setEvenParity(bool even) = 0;
+};
+
+/** Result of Stm32Bootloader::connect(). */
+enum class Handshake
+{
+    Ready,        ///< The expected chip answered; commands may follow.
+    NoSync,       ///< The sync byte got neither ACK nor NACK.
+    NotIdentified ///< Synchronized, but no valid Get ID reply or another chip.
 };
 
 /**
@@ -94,10 +110,48 @@ public:
      */
     bool identify(uint16_t expected)
     {
-        uint8_t reply[4]{};
-        return command(0x02) && io_.read(reply, 1, 1000) && reply[0] == 1 &&
-               io_.read(reply + 1, 3, 1000) && reply[3] == 0x79 &&
-               ((reply[1] << 8) | reply[2]) == expected;
+        uint16_t productId = 0;
+        return readProductId(productId) && productId == expected;
+    }
+
+    /**
+     * Synchronizes, finds the ROM's frame format and checks the product ID.
+     *
+     * AN3155 specifies 8E1, and a ROM entered by a reset uses it. A ROM entered
+     * from a running application can answer in 8N1 instead: Rad Pro's
+     * startBootloader() jumps without resetting the USART it ran in 8N1
+     * (stm32/fs5000.c, 3.1.1), and STM32 parity bits are only writable while
+     * the USART is disabled. An 8E1 receiver still gets single ACK bytes right,
+     * because the parity bit of 0x79 and 0x1F equals a stop bit, but loses the
+     * framing of back-to-back bytes (0x79 0x01 arrives as 0x79 0x40). Get ID is
+     * the first multi-byte reply, so it decides the format: an unreadable reply
+     * is requested once more in 8N1. A readable reply from another chip is
+     * final. Nothing is erased or written.
+     *
+     * Blocks for up to about 10 s when nothing valid answers.
+     *
+     * @param expected Expected STM32 product ID (e.g. 0x435).
+     * @return Handshake::Ready only when the chip reports exactly @p expected;
+     *         the transport then stays in the format the ROM uses.
+     * @pre The transport is set to 8E1.
+     */
+    Handshake connect(uint16_t expected)
+    {
+        if (!sync())
+        {
+            return Handshake::NoSync;
+        }
+        uint16_t productId = 0;
+        if (!readProductId(productId))
+        {
+            // The rest of the misread reply must not be taken for the next ACK.
+            discardReply();
+            if (!io_.setEvenParity(false) || !sync() || !readProductId(productId))
+            {
+                return Handshake::NotIdentified;
+            }
+        }
+        return productId == expected ? Handshake::Ready : Handshake::NotIdentified;
     }
 
     /**
@@ -174,6 +228,37 @@ public:
     bool go(uint32_t address) { return command(0x21) && sendAddress(address); }
 
 private:
+    /**
+     * Runs Get ID (0x02): ACK, N = 1, two-byte product ID, ACK.
+     *
+     * @param productId Receives the product ID; unchanged on failure.
+     * @return False on NACK, timeout or a malformed reply.
+     */
+    bool readProductId(uint16_t &productId)
+    {
+        uint8_t reply[4]{};
+        if (!command(0x02) || !io_.read(reply, 1, 1000) || reply[0] != 1 || !io_.read(reply + 1, 3, 1000) ||
+            reply[3] != 0x79)
+        {
+            return false;
+        }
+        productId = static_cast<uint16_t>((reply[1] << 8) | reply[2]);
+        return true;
+    }
+
+    /**
+     * Reads the remainder of an unreadable reply until the line is quiet for
+     * 50 ms, at most 16 bytes; a Get ID reply has 5.
+     */
+    void discardReply()
+    {
+        uint8_t ignored = 0;
+        for (int i = 0; i < 16 && io_.read(&ignored, 1, 50); ++i)
+        {
+            // Reading (not draining) keeps these bytes in the serial trace.
+        }
+    }
+
     /**
      * @param timeout Maximum wait for the reply byte (ms). Defaults to 1000.
      * @return True when the next byte is ACK (0x79).

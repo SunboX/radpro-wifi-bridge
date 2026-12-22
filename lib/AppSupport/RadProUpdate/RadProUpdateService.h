@@ -89,8 +89,9 @@ public:
     /**
      * Called every Arduino loop iteration. Hands USB back after the worker
      * finished (restarting DeviceManager when it was running and no recovery
-     * is required) and cancels an upload idle for more than 120 s
-     * (wraparound-safe).
+     * is required), ends a recovery whose USB connection is gone, keeping its
+     * error for the status page, and cancels an upload idle for more than
+     * 120 s (wraparound-safe).
      */
     void poll();
 
