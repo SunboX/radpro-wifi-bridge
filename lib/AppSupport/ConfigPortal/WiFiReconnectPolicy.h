@@ -25,6 +25,7 @@ constexpr uint8_t kReasonAuthExpire = 2;            ///< WIFI_REASON_AUTH_EXPIRE
 constexpr uint8_t kReasonAssocLeave = 8;            ///< WIFI_REASON_ASSOC_LEAVE
 constexpr uint8_t kReason4WayHandshakeTimeout = 15; ///< WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT
 constexpr uint8_t kReason8021xAuthFailed = 23;      ///< WIFI_REASON_802_1X_AUTH_FAILED
+constexpr uint8_t kReasonStaLeaving = 36;           ///< WIFI_REASON_STA_LEAVING
 constexpr uint8_t kReasonAuthFail = 202;            ///< WIFI_REASON_AUTH_FAIL
 constexpr uint8_t kReasonHandshakeTimeout = 204;    ///< WIFI_REASON_HANDSHAKE_TIMEOUT
 constexpr uint8_t kReasonConnectionFail = 205;      ///< WIFI_REASON_CONNECTION_FAIL
@@ -43,7 +44,10 @@ enum class DisconnectClass : uint8_t
  * ESP-IDF reports WIFI_REASON_ASSOC_LEAVE when the station itself calls esp_wifi_disconnect() (ESP-IDF
  * Wi-Fi guide, "Wi-Fi Reason Code"). WiFiPortalService::attemptReconnect() calls
  * esp_wifi_disconnect() before esp_wifi_connect(), so a reconnect attempt can emit this reason. It is not
- * evidence of a rejected login and must not raise the authentication fault. Inactivity timeouts
+ * evidence of a rejected login and must not raise the authentication fault. While the station is not
+ * associated, the same call reports WIFI_REASON_STA_LEAVING instead (seen on ESP-IDF 5.5.5 with the AP
+ * switched off, once per attempt); IEEE 802.11 defines that code as the station leaving, too. Counting it
+ * as a link fault would hide the reason of the real failure. Inactivity timeouts
  * (WIFI_REASON_ASSOC_EXPIRE) are link faults for the same reason.
  *
  * @param reason ESP-IDF `wifi_err_reason_t` value from the disconnect event (0-255).
@@ -55,6 +59,7 @@ inline DisconnectClass classifyDisconnect(uint8_t reason)
     switch (reason)
     {
     case kReasonAssocLeave:
+    case kReasonStaLeaving:
         return DisconnectClass::LocalLeave;
     case kReasonAuthExpire:
     case kReason4WayHandshakeTimeout:

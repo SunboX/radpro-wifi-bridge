@@ -16,7 +16,8 @@ namespace
 {
 constexpr uint8_t kBeaconTimeout = 200; // WIFI_REASON_BEACON_TIMEOUT
 constexpr uint8_t kNoApFound = 201;     // WIFI_REASON_NO_AP_FOUND
-constexpr uint8_t kAssocLeave = 8;      // WIFI_REASON_ASSOC_LEAVE, the bridge's own disconnect
+constexpr uint8_t kAssocLeave = 8;      // WIFI_REASON_ASSOC_LEAVE, the bridge's own disconnect while associated
+constexpr uint8_t kStaLeaving = 36;     // WIFI_REASON_STA_LEAVING, the same while not associated
 constexpr uint8_t kAuthFail = 202;      // WIFI_REASON_AUTH_FAIL
 
 /**
@@ -30,7 +31,7 @@ constexpr uint8_t kAuthFail = 202;      // WIFI_REASON_AUTH_FAIL
 void failedReconnect(Tracker &tracker, uint32_t uptimeMs, uint8_t failure)
 {
     tracker.reconnectAttempted(uptimeMs);
-    assert(!tracker.disconnected(1, 0, uptimeMs + 10, kAssocLeave));
+    assert(!tracker.disconnected(1, 0, uptimeMs + 10, kStaLeaving));
     assert(!tracker.disconnected(1, 0, uptimeMs + 3000, failure));
 }
 

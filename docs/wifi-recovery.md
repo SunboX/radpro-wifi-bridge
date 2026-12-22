@@ -71,7 +71,8 @@ ended during one. An outage with one disconnect and no reconnect attempts over
 many minutes means the reconnect state machine stopped retrying.
 
 Every reconnect attempt disconnects before it connects, which reports
-`WIFI_REASON_ASSOC_LEAVE` (8). The bridge calls `esp_wifi_disconnect()` and
+`WIFI_REASON_ASSOC_LEAVE` (8), or `WIFI_REASON_STA_LEAVING` (36) while the
+station is not associated. The bridge calls `esp_wifi_disconnect()` and
 `esp_wifi_connect()` for this, because `WiFi.reconnect()` in Arduino-ESP32 3.x
 skips the disconnect unless the station is associated. These own disconnects are
 counted as `localLeaves` and do not raise LED code 3. Common link reasons are `200` (beacon timeout),

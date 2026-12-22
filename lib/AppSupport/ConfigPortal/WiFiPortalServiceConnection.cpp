@@ -20,6 +20,7 @@ static_assert(WiFiReconnectPolicy::kReasonAssocLeave == WIFI_REASON_ASSOC_LEAVE,
 static_assert(WiFiReconnectPolicy::kReason4WayHandshakeTimeout == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT,
               "ESP-IDF reason code changed");
 static_assert(WiFiReconnectPolicy::kReason8021xAuthFailed == WIFI_REASON_802_1X_AUTH_FAILED, "ESP-IDF reason code changed");
+static_assert(WiFiReconnectPolicy::kReasonStaLeaving == WIFI_REASON_STA_LEAVING, "ESP-IDF reason code changed");
 static_assert(WiFiReconnectPolicy::kReasonAuthFail == WIFI_REASON_AUTH_FAIL, "ESP-IDF reason code changed");
 static_assert(WiFiReconnectPolicy::kReasonHandshakeTimeout == WIFI_REASON_HANDSHAKE_TIMEOUT, "ESP-IDF reason code changed");
 static_assert(WiFiReconnectPolicy::kReasonConnectionFail == WIFI_REASON_CONNECTION_FAIL, "ESP-IDF reason code changed");

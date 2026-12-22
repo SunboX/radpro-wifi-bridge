@@ -104,13 +104,14 @@ void testNewLeaseResetsGatewayProof()
 }
 
 /**
- * The bridge's own disconnect (WIFI_REASON_ASSOC_LEAVE, emitted by every reconnect attempt) is a local leave,
- * not a rejected login, so a reconnect loop against a missing AP cannot raise the authentication fault.
+ * The bridge's own disconnect, emitted by every reconnect attempt, is a local leave: WIFI_REASON_ASSOC_LEAVE from
+ * an associated station, WIFI_REASON_STA_LEAVING from one that is not associated. It is not a rejected login, so a reconnect loop against a missing AP cannot raise the authentication fault.
  */
 void testOwnDisconnectIsNotAnAuthenticationFailure()
 {
     using WiFiReconnectPolicy::DisconnectClass;
     assert(WiFiReconnectPolicy::classifyDisconnect(8) == DisconnectClass::LocalLeave);
+    assert(WiFiReconnectPolicy::classifyDisconnect(36) == DisconnectClass::LocalLeave);
 }
 
 /** Rejected logins and failed key handshakes are authentication failures. */
@@ -127,7 +128,7 @@ void testCredentialFailuresAreAuthenticationFailures()
 void testOtherReasonsAreLinkFailures()
 {
     using WiFiReconnectPolicy::DisconnectClass;
-    for (const uint8_t reason : {0, 1, 3, 4, 7, 200, 201, 203, 255})
+    for (const uint8_t reason : {0, 1, 3, 4, 7, 35, 37, 200, 201, 203, 255})
     {
         assert(WiFiReconnectPolicy::classifyDisconnect(reason) == DisconnectClass::Link);
     }
