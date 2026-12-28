@@ -1,5 +1,7 @@
 # AGENTS
 
+AI is welcome here, see [AI_POLICY.md](AI_POLICY.md).
+
 ## Project Overview
 
 - Repository: `radpro-wifi-bridge`
